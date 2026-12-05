@@ -37,7 +37,7 @@ export const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onA
           assignedExamIds,
         }),
       });
-      alert(`Employee registered successfully! An activation invitation has been generated.`);
+      alert(`Student registered successfully! An activation invitation has been generated.`);
       onAdded();
       onClose();
     } catch (err: any) {
@@ -57,8 +57,8 @@ export const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onA
               <UserPlus className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">Add New Joining Employee</h2>
-              <p className="text-xs text-slate-500">Register employee and generate unique AIS-EMP-XXXX code</p>
+              <h2 className="text-base font-bold text-slate-900">Add New Joining Student</h2>
+              <p className="text-xs text-slate-500">Register student and generate unique AIS-EMP-XXXX code</p>
             </div>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600 transition">
@@ -93,7 +93,7 @@ export const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onA
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="e.g. employee@aisamrat.com"
+              placeholder="e.g. student@aisamrat.com"
               required
               className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
             />
@@ -199,7 +199,7 @@ export const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onA
               disabled={loading}
               className="px-5 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-xl transition shadow-sm"
             >
-              {loading ? 'Creating...' : 'Register Employee & Send Activation'}
+              {loading ? 'Creating...' : 'Register Student & Send Activation'}
             </button>
           </div>
         </form>

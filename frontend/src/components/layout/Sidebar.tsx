@@ -57,7 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onSelectView }) =
 
   const adminLinks: NavItem[] = [
     { id: 'dashboard', label: 'Command Center', icon: LayoutDashboard },
-    { id: 'employees', label: 'Employee Management', icon: Users },
+    { id: 'students', label: 'Student Management', icon: Users },
     { id: 'examinations', label: 'Exam Management', icon: Layers },
     { id: 'intelligence', label: 'Intelligence Centre', icon: Sparkles, badge: 'AI', badgeColor: 'bg-purple-600 text-white' },
     { id: 'proctoring', label: 'Live Proctoring Wall', icon: Video, badge: 'LIVE', badgeColor: 'bg-rose-600 text-white' },

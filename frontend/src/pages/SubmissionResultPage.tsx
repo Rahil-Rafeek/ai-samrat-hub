@@ -217,7 +217,7 @@ export const SubmissionResultPage: React.FC<SubmissionResultPageProps> = ({
             </div>
           )}
 
-          {/* Answer Key Comparison (Employee Answers vs Admin Answer Key) */}
+          {/* Answer Key Comparison (Student Answers vs Admin Answer Key) */}
           {result.answerComparisons && result.answerComparisons.length > 0 && (
             <div className="pt-4 border-t border-slate-200 text-left space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

@@ -13,15 +13,15 @@ import {
 } from 'lucide-react';
 
 interface LoginPageProps {
-  portal?: 'employee' | 'admin';
-  onSwitchPortal?: (portal: 'employee' | 'admin') => void;
+  portal?: 'student' | 'admin';
+  onSwitchPortal?: (portal: 'student' | 'admin') => void;
   onVerifyClick?: () => void;
   onActivateClick?: () => void;
   onBackToLanding?: () => void;
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({
-  portal = 'employee',
+  portal = 'student',
   onSwitchPortal,
   onVerifyClick,
   onActivateClick,
@@ -44,7 +44,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       const loggedInUser = await login(email.trim(), password);
       if (isAdminPortal && loggedInUser.role === 'EMPLOYEE') {
         logout();
-        setError('This account is an Employee account. Please sign in from the Employee Login page.');
+        setError('This account is an Student account. Please sign in from the Student Login page.');
       } else if (!isAdminPortal && (loggedInUser.role === 'SUPER_ADMIN' || loggedInUser.role === 'EVALUATOR')) {
         logout();
         setError('This account is an Administrator account. Please sign in from the Admin Login page.');
@@ -78,11 +78,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 setError(null);
                 setEmail('');
                 setPassword('');
-                onSwitchPortal(isAdminPortal ? 'employee' : 'admin');
+                onSwitchPortal(isAdminPortal ? 'student' : 'admin');
               }}
               className="text-xs font-semibold text-blue-600 hover:text-blue-800 hover:underline transition"
             >
-              {isAdminPortal ? 'Go to Employee Login →' : 'Go to Admin Login →'}
+              {isAdminPortal ? 'Go to Student Login →' : 'Go to Admin Login →'}
             </button>
           )}
         </div>
@@ -109,16 +109,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             ) : (
               <UserCheck className="w-3.5 h-3.5" />
             )}
-            <span>{isAdminPortal ? 'Admin Portal' : 'Employee Portal'}</span>
+            <span>{isAdminPortal ? 'Admin Portal' : 'Student Portal'}</span>
           </span>
 
           <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">
-            {isAdminPortal ? 'Administrator Sign In' : 'Employee Sign In'}
+            {isAdminPortal ? 'Administrator Sign In' : 'Student Sign In'}
           </h1>
           <p className="text-sm text-slate-500 mt-1">
             {isAdminPortal
               ? 'Sign in with your administrator email ID and password'
-              : 'Sign in with your registered employee email ID and password'}
+              : 'Sign in with your registered student email ID and password'}
           </p>
         </div>
 
@@ -134,7 +134,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           <form onSubmit={handleLoginSubmit} className="space-y-4">
             <div>
               <label className="block text-[13px] font-semibold text-slate-700 mb-1">
-                {isAdminPortal ? 'Admin Email ID' : 'Employee Email ID'}
+                {isAdminPortal ? 'Admin Email ID' : 'Student Email ID'}
               </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -145,7 +145,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
-                  placeholder={isAdminPortal ? 'admin@company.com' : 'employee@company.com'}
+                  placeholder={isAdminPortal ? 'admin@company.com' : 'student@company.com'}
                   className="w-full pl-10 pr-4 py-2.5 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
                 />
               </div>
@@ -195,7 +195,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   <div className="w-5 h-5 border-2 border-white/20 border-t-white rounded-full animate-spin" />
                 ) : (
                   <>
-                    <span>{isAdminPortal ? 'Sign In to Admin Console' : 'Sign In to Employee Portal'}</span>
+                    <span>{isAdminPortal ? 'Sign In to Admin Console' : 'Sign In to Student Portal'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </>
                 )}
@@ -222,7 +222,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               className="text-slate-500 hover:text-slate-800 flex items-center space-x-1 hover:underline pt-0.5"
             >
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Verify Employee Certificate Authenticity</span>
+              <span>Verify Student Certificate Authenticity</span>
             </button>
           )}
         </div>

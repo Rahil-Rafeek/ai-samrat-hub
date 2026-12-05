@@ -38,7 +38,7 @@ export const EmployeeCertificatesPage: React.FC<EmployeeCertificatesPageProps> =
         const res = await apiRequest<Certificate[]>('/certificates/my');
         setCertificates(res);
       } catch (e) {
-        console.error('Error fetching employee certificates:', e);
+        console.error('Error fetching student certificates:', e);
       } finally {
         setLoading(false);
       }

@@ -61,7 +61,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const [submissions, setSubmissions] = useState<SubmissionDetail[]>([]);
   const [backups, setBackups] = useState<BackupRecord[]>([]);
   const [questions, setQuestions] = useState<any[]>([]);
-  const [employees, setEmployees] = useState<EmployeeDetailDto[]>([]);
+  const [students, setEmployees] = useState<EmployeeDetailDto[]>([]);
   const [examinations, setExaminations] = useState<Examination[]>([]);
   const [examSubjectFilter, setExamSubjectFilter] = useState<string>('All');
   const [intelligence, setIntelligence] = useState<IntelligenceSummaryDto | null>(null);
@@ -78,6 +78,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const [uploadingPdf, setUploadingPdf] = useState<boolean>(false);
   const [pdfUploadResult, setPdfUploadResult] = useState<string | null>(null);
   const [pdfUploadError, setPdfUploadError] = useState<string | null>(null);
+  const [rosterNotice, setRosterNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -110,7 +111,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const [certSearch, setCertSearch] = useState<string>('');
   const [certStatusFilter, setCertStatusFilter] = useState<'ALL' | 'VALID' | 'REVOKED'>('ALL');
 
-  // Question & Employee Filters
+  // Question & Student Filters
   const [selectedSubject, setSelectedSubject] = useState<string>('All');
   const [questionSearch, setQuestionSearch] = useState<string>('');
   const [employeeSearch, setEmployeeSearch] = useState<string>('');
@@ -181,7 +182,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       });
 
       setPdfUploadResult(
-        `Parsed ${res.questionsParsed} questions (${res.matchedAnswers} answers matched) and randomly arranged into 4 sets (A, B, C, D). Exam "${res.subject}" is now active for employees.`
+        `Parsed ${res.questionsParsed} questions (${res.matchedAnswers} answers matched) and randomly arranged into 4 sets (A, B, C, D). Exam "${res.subject}" is now active for students.`
       );
       setQuestionPdfFile(null);
       setAnswerKeyFile(null);
@@ -212,7 +213,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       apiRequest<any[]>('/admin/questions').then(setQuestions).catch(console.error);
     } else if (activeTab === 'examinations' && examinations.length === 0) {
       apiRequest<Examination[]>('/employee/examinations').then(setExaminations).catch(console.error);
-    } else if (activeTab === 'employees') {
+    } else if (activeTab === 'students') {
       apiRequest<EmployeeDetailDto[]>('/admin/employees/details').then(setEmployees).catch(console.error);
     } else if (activeTab === 'intelligence' && !intelligence) {
       apiRequest<IntelligenceSummaryDto>('/admin/intelligence').then(setIntelligence).catch(console.error);
@@ -229,12 +230,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   };
 
   const handleResendActivation = async (empId: number) => {
+    setRosterNotice(null);
     try {
       const res: any = await apiRequest(`/admin/employees/${empId}/resend-activation`, { method: 'POST' });
-      alert(res.message || 'Activation invitation resent successfully.');
+      setRosterNotice({
+        type: res.emailSent === false ? 'error' : 'success',
+        text: res.message || 'Activation invitation resent successfully.',
+      });
       refreshEmployees();
     } catch (err: any) {
-      alert(`Error resending invitation: ${err.message}`);
+      setRosterNotice({
+        type: 'error',
+        text: `Error resending invitation: ${err.message}`,
+      });
     }
   };
 
@@ -252,7 +260,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   };
 
   const handleAssignExams = async (empId: number) => {
-    const examSelection = prompt('Assign technical exams to employee (Enter comma-separated IDs or "ALL"):', 'ALL');
+    const examSelection = prompt('Assign technical exams to student (Enter comma-separated IDs or "ALL"):', 'ALL');
     if (examSelection === null) return;
     try {
       await apiRequest(`/admin/employees/${empId}/assign-exams`, {
@@ -346,10 +354,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
 
   const handleDownloadEmployeesExcel = async () => {
     try {
-      setExportingSection('employees');
+      setExportingSection('students');
       await downloadBlob('/admin/employees/export-excel', 'AI_SAMRAT_Employee_Roster.xlsx');
     } catch (err: any) {
-      alert(`Employee roster export failed: ${err.message}`);
+      alert(`Student roster export failed: ${err.message}`);
     } finally {
       setExportingSection(null);
     }
@@ -463,8 +471,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
     );
   }
 
-  // Filtered employees
-  const filteredEmployees = employees.filter(e => {
+  // Filtered students
+  const filteredEmployees = students.filter(e => {
     const q = employeeSearch.toLowerCase();
     return (
       e.fullName?.toLowerCase().includes(q) ||
@@ -520,7 +528,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 text-xs font-semibold">
         {[
           { id: 'overview', label: 'Command Center', icon: LayoutDashboard },
-          { id: 'employees', label: `Employee Management (${employees.length || 43})`, icon: Users },
+          { id: 'students', label: `Student Management (${students.length || 43})`, icon: Users },
           { id: 'examinations', label: `Exam Management (${examinations.length || 12})`, icon: Layers },
           { id: 'questions', label: 'Question Bank (600 MCQs)', icon: BookOpen },
           { id: 'proctoring', label: `Live Proctoring (${participants.length})`, icon: Video, activeBadge: participants.length > 0 },
@@ -563,7 +571,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
         <div className="space-y-8 animate-in fade-in duration-200">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs">
-              <div className="text-xs font-semibold text-slate-500">Total Registered Employees</div>
+              <div className="text-xs font-semibold text-slate-500">Total Registered Students</div>
               <div className="text-3xl font-extrabold text-slate-900 mt-1">{stats.totalEmployees}</div>
               <div className="text-[11px] text-slate-400 mt-2">Sequential AIS-EMP IDs</div>
             </div>
@@ -614,24 +622,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       )}
 
       {/* TAB 2: ROSTER & PROVISIONING */}
-      {activeTab === 'employees' && (
+      {activeTab === 'students' && (
         <div className="space-y-6 animate-in fade-in duration-200">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <h2 className="text-lg font-bold text-slate-900">Employee Roster & Provisioning</h2>
+              <h2 className="text-lg font-bold text-slate-900">Student Roster & Provisioning</h2>
               <p className="text-xs text-slate-500">
-                Manage all 43 employee accounts extracted from roster screenshots, invitations, and access states.
+                Manage all 43 student accounts extracted from roster screenshots, invitations, and access states.
               </p>
             </div>
 
             <div className="flex items-center space-x-3">
               <button
                 onClick={handleDownloadEmployeesExcel}
-                disabled={exportingSection === 'employees'}
+                disabled={exportingSection === 'students'}
                 className="flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition shadow-xs"
               >
                 <Download className="w-4 h-4" />
-                <span>{exportingSection === 'employees' ? 'Exporting...' : 'Export Employees (.xlsx)'}</span>
+                <span>{exportingSection === 'students' ? 'Exporting...' : 'Export Students (.xlsx)'}</span>
               </button>
 
               <button
@@ -653,23 +661,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
           </div>
 
           {/* Search bar */}
+          {rosterNotice && (
+            <div
+              className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between ${
+                rosterNotice.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-700'
+              }`}
+            >
+              <span>{rosterNotice.text}</span>
+              <button
+                type="button"
+                onClick={() => setRosterNotice(null)}
+                className="ml-3 text-slate-400 hover:text-slate-700 font-bold"
+              >
+                ×
+              </button>
+            </div>
+          )}
+
           <div className="flex items-center space-x-3 bg-white p-3 rounded-xl border border-slate-200">
             <Search className="w-4 h-4 text-slate-400" />
             <input
               type="text"
-              placeholder="Search by Employee ID, name, email or department..."
+              placeholder="Search by Student ID, name, email or department..."
               value={employeeSearch}
               onChange={(e) => setEmployeeSearch(e.target.value)}
               className="w-full text-xs bg-transparent focus:outline-none text-slate-800 placeholder-slate-400"
             />
           </div>
 
-          {/* Employee Table */}
+          {/* Student Table */}
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
                 <tr>
-                  <th className="p-4">Employee ID</th>
+                  <th className="p-4">Student ID</th>
                   <th className="p-4">Candidate Name</th>
                   <th className="p-4">Registered Email</th>
                   <th className="p-4">Department & Role</th>
@@ -891,7 +918,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
         <div className="space-y-6 animate-in fade-in duration-200">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <h2 className="text-lg font-bold text-slate-900">Employee Performance & Competency Analytics</h2>
+              <h2 className="text-lg font-bold text-slate-900">Student Performance & Competency Analytics</h2>
               <p className="text-xs text-slate-500">
                 Cross-department evaluation metrics, subject mastery distribution, and historical assessment trends.
               </p>
@@ -967,7 +994,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
                   <tr>
                     <th className="p-3">Department</th>
-                    <th className="p-3">Employees</th>
+                    <th className="p-3">Students</th>
                     <th className="p-3">Completed Tests</th>
                     <th className="p-3">Average Score</th>
                     <th className="p-3">Pass Rate</th>
@@ -1275,7 +1302,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                   Upload Question Paper PDF &amp; Answer Key
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Upload your own MCQ question paper PDF and answer key. Questions are automatically parsed and randomly arranged into 4 sets (Set A, B, C, D) for employees.
+                  Upload your own MCQ question paper PDF and answer key. Questions are automatically parsed and randomly arranged into 4 sets (Set A, B, C, D) for students.
                 </p>
               </div>
               <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 self-start md:self-auto">
@@ -1532,7 +1559,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
               <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="text"
-                placeholder="Search by certificate code, candidate name, employee ID, subject..."
+                placeholder="Search by certificate code, candidate name, student ID, subject..."
                 value={certSearch}
                 onChange={(e) => setCertSearch(e.target.value)}
                 className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white transition"
@@ -2345,7 +2372,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
         </div>
       )}
 
-      {/* Roster Import Modal (43 employees from screenshots) */}
+      {/* Roster Import Modal (43 students from screenshots) */}
       {showRosterImportModal && (
         <RosterImportModal
           onClose={() => setShowRosterImportModal(false)}
@@ -2356,7 +2383,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
         />
       )}
 
-      {/* Add New Employee Modal */}
+      {/* Add New Student Modal */}
       {showAddEmployeeModal && (
         <AddEmployeeModal
           onClose={() => setShowAddEmployeeModal(false)}

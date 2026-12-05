@@ -124,7 +124,7 @@ export const DigitalCertificateView: React.FC<DigitalCertificateProps> = ({
             {employeeName}
           </div>
           <div className="text-[11px] sm:text-xs text-slate-500 font-medium space-x-2">
-            <span>Employee ID: <strong className="font-mono text-slate-700">{employeeCode}</strong></span>
+            <span>Student ID: <strong className="font-mono text-slate-700">{employeeCode}</strong></span>
             <span>•</span>
             <span>Department: <strong className="text-slate-700">{department}</strong></span>
           </div>

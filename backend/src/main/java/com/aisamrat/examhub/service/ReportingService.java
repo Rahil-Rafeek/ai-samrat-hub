@@ -173,7 +173,11 @@ public class ReportingService {
             }
 
             for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
+                try {
+                    sheet.autoSizeColumn(i);
+                } catch (Throwable ignored) {
+                    sheet.setColumnWidth(i, 22 * 256);
+                }
             }
 
             // Sheet 2: Summary Metrics
@@ -718,7 +722,11 @@ public class ReportingService {
             }
 
             for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
+                try {
+                    sheet.autoSizeColumn(i);
+                } catch (Throwable ignored) {
+                    sheet.setColumnWidth(i, 22 * 256);
+                }
             }
 
             workbook.write(baos);
@@ -855,7 +863,11 @@ public class ReportingService {
             }
 
             for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
+                try {
+                    sheet.autoSizeColumn(i);
+                } catch (Throwable ignored) {
+                    sheet.setColumnWidth(i, 22 * 256);
+                }
             }
 
             workbook.write(baos);
@@ -917,7 +929,11 @@ public class ReportingService {
             }
 
             for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
+                try {
+                    sheet.autoSizeColumn(i);
+                } catch (Throwable ignored) {
+                    sheet.setColumnWidth(i, 22 * 256);
+                }
             }
 
             workbook.write(baos);

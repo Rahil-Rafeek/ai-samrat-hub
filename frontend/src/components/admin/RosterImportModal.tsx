@@ -63,7 +63,7 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
   const handleApproveImport = async () => {
     if (
       !confirm(
-        `Approve and provision ${entries.length} employee accounts into PostgreSQL with unique AIS-EMP-XXXX IDs and activation invitations?`
+        `Approve and provision ${entries.length} student accounts into PostgreSQL with unique AIS-EMP-XXXX IDs and activation invitations?`
       )
     )
       return;
@@ -74,7 +74,7 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
         method: 'POST',
         body: JSON.stringify({ approvedEntries: entries, defaultDepartment: 'Engineering' }),
       });
-      alert(res.message || `Successfully provisioned ${res.importedCount} employee accounts!`);
+      alert(res.message || `Successfully provisioned ${res.importedCount} student accounts!`);
       onImportComplete();
       onClose();
     } catch (err: any) {
@@ -99,7 +99,7 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-base font-bold text-slate-900">
-                  Initial Employee Roster Extraction
+                  Initial Student Roster Extraction
                 </h2>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-200">
                   SCREENSHOT SOURCE
@@ -168,7 +168,7 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
                 <thead className="bg-slate-50 text-slate-600 uppercase font-semibold tracking-wider border-b border-slate-200">
                   <tr>
                     <th className="p-3">ID Code</th>
-                    <th className="p-3">Employee Name</th>
+                    <th className="p-3">Student Name</th>
                     <th className="p-3">Email Address</th>
                     <th className="p-3">Department</th>
                     <th className="p-3">Source</th>
@@ -266,12 +266,12 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
                   Welcome to AI SAMRAT Assessment Hub
                 </h3>
                 <p className="text-xs text-slate-600 mt-1">
-                  Dear <b className="text-slate-900">{previewEntry?.fullName || 'Employee'}</b>, an official technical assessment account has been provisioned for you.
+                  Dear <b className="text-slate-900">{previewEntry?.fullName || 'Student'}</b>, an official technical assessment account has been provisioned for you.
                 </p>
               </div>
 
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5 text-slate-600">
-                <div><span className="text-slate-400">Employee ID:</span> <b className="text-slate-900 font-mono">{previewEntry?.suggestedEmployeeId}</b></div>
+                <div><span className="text-slate-400">Student ID:</span> <b className="text-slate-900 font-mono">{previewEntry?.suggestedEmployeeId}</b></div>
                 <div><span className="text-slate-400">Registered Email:</span> <b className="text-slate-900">{previewEntry?.email}</b></div>
                 <div><span className="text-slate-400">Temporary Status:</span> <span className="text-amber-700 font-semibold">Pending Activation</span></div>
                 <div><span className="text-slate-400">Link Validity:</span> <span>48 Hours Single-Use</span></div>

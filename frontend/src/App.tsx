@@ -103,7 +103,7 @@ export const App: React.FC = () => {
     if (currentView === 'login' || currentView === 'admin-login') {
       return (
         <LoginPage
-          portal={currentView === 'admin-login' ? 'admin' : 'employee'}
+          portal={currentView === 'admin-login' ? 'admin' : 'student'}
           onSwitchPortal={(target) => setCurrentView(target === 'admin' ? 'admin-login' : 'login')}
           onBackToLanding={() => setCurrentView('landing')}
           onVerifyClick={() => {
@@ -225,7 +225,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {/* Interface 3: Employee Dashboard (Default to My Assessments - first part of navigation) */}
+          {/* Interface 3: Student Dashboard (Default to My Assessments - first part of navigation) */}
           {user.role === 'EMPLOYEE' && (currentView === 'dashboard' || !['skillmatrix', 'coding', 'certificates', 'verify'].includes(currentView)) && (
             <EmployeeDashboard
               onStartExam={(exam) => setSelectedExamForInstructions(exam)}
@@ -234,7 +234,7 @@ export const App: React.FC = () => {
             />
           )}
 
-          {/* Interface 8: Employee Certificates Registry */}
+          {/* Interface 8: Student Certificates Registry */}
           {user.role === 'EMPLOYEE' && currentView === 'certificates' && (
             <EmployeeCertificatesPage
               onGoToExams={() => setCurrentView('dashboard')}

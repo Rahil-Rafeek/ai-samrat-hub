@@ -101,12 +101,12 @@ export const AccountActivationPage: React.FC<AccountActivationPageProps> = ({
                 </span>
                 <h2 className="text-xl font-bold text-slate-900 mt-3">Welcome to AI SAMRAT</h2>
                 <p className="text-xs text-slate-600 mt-1">
-                  Employee account for <b className="text-slate-800">{successData.fullName}</b> ({successData.employeeCode}) has been successfully activated.
+                  Student account for <b className="text-slate-800">{successData.fullName}</b> ({successData.employeeCode}) has been successfully activated.
                 </p>
               </div>
 
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs text-left text-slate-600 space-y-1.5">
-                <div><span className="text-slate-400">Employee ID:</span> <b className="text-slate-900 font-mono">{successData.employeeCode}</b></div>
+                <div><span className="text-slate-400">Student ID:</span> <b className="text-slate-900 font-mono">{successData.employeeCode}</b></div>
                 <div><span className="text-slate-400">Email:</span> <b className="text-slate-900">{successData.email}</b></div>
                 <div><span className="text-slate-400">Status:</span> <span className="text-emerald-700 font-semibold">Active & Eligible</span></div>
               </div>
@@ -126,7 +126,7 @@ export const AccountActivationPage: React.FC<AccountActivationPageProps> = ({
                   Secure Provisioning
                 </span>
                 <h1 className="text-xl font-bold text-slate-900 mt-2">
-                  Activate Your Employee Account
+                  Activate Your Student Account
                 </h1>
                 <p className="text-xs text-slate-500 mt-1">
                   Set a secure password for your individual corporate assessment account.

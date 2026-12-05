@@ -30,20 +30,22 @@ public class EmployeeOnboardingService {
     private final EmployeeRepository employeeRepository;
     private final AuditLogRepository auditLogRepository;
     private final PasswordEncoder passwordEncoder;
+    private final EmailService emailService;
 
-    @Value("${examhub.certificates.verification-base-url:http://localhost:5173}")
+    @Value("${examhub.app.base-url:http://localhost}")
     private String clientBaseUrl;
 
     public EmployeeOnboardingService(
             UserRepository userRepository,
             EmployeeRepository employeeRepository,
             AuditLogRepository auditLogRepository,
-            PasswordEncoder passwordEncoder
-    ) {
+            PasswordEncoder passwordEncoder,
+            EmailService emailService) {
         this.userRepository = userRepository;
         this.employeeRepository = employeeRepository;
         this.auditLogRepository = auditLogRepository;
         this.passwordEncoder = passwordEncoder;
+        this.emailService = emailService;
     }
 
     /**
@@ -56,7 +58,8 @@ public class EmployeeOnboardingService {
 
     /**
      * Approves and provisions the verified roster entries into PostgreSQL with
-     * unique AIS-EMP-XXXX codes, PENDING_ACTIVATION account status, and 48-hour secure activation tokens.
+     * unique AIS-EMP-XXXX codes, PENDING_ACTIVATION account status, and 48-hour
+     * secure activation tokens.
      */
     @Transactional
     public Map<String, Object> approveAndProvisionRoster(ApproveRosterRequest request, String adminUsername) {
@@ -83,23 +86,24 @@ public class EmployeeOnboardingService {
                 username = username + "_" + employeeCode.substring(employeeCode.length() - 4);
             }
 
-            // Create user with temporary locked placeholder hash until employee sets their own password
+            // Create user with temporary locked placeholder hash until employee sets their
+            // own password
             String tempHash = passwordEncoder.encode(UUID.randomUUID().toString());
             User user = new User(username, tempHash, entry.fullName(), email, Role.EMPLOYEE);
             user.setEnabled(false); // Locked until activated
             user = userRepository.save(user);
 
             // Generate single-use secure activation token (valid 48 hours)
-            String token = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
-            Instant expiry = Instant.now().plus(48, ChronoUnit.HOURS);
+            String token = UUID.randomUUID().toString().replace("-", "")
+                    + UUID.randomUUID().toString().replace("-", "");
+            Instant expiry = Instant.now().plus(3, ChronoUnit.HOURS);
 
             Employee employee = new Employee(
                     user,
                     employeeCode,
                     entry.department() != null ? entry.department() : "Engineering",
                     entry.designation() != null ? entry.designation() : "Technical Employee",
-                    null
-            );
+                    null);
             employee.setAccountStatus(AccountStatus.PENDING_ACTIVATION);
             employee.setExamEligibility(ExamEligibility.ELIGIBLE);
             employee.setActivationToken(token);
@@ -107,6 +111,9 @@ public class EmployeeOnboardingService {
             employee.setJoiningDate(Instant.now().toString().substring(0, 10));
             employee.setAssignedExamIds("ALL");
             employeeRepository.save(employee);
+
+            String activationUrl = clientBaseUrl + "/activate-account?token=" + token;
+            emailService.sendActivationEmail(email, entry.fullName(), employeeCode, activationUrl);
 
             provisionedCodes.add(employeeCode);
             importedCount++;
@@ -116,9 +123,9 @@ public class EmployeeOnboardingService {
                 adminUsername != null ? adminUsername : "admin",
                 "ROSTER_IMPORT",
                 "PROVISIONED",
-                "Imported and provisioned " + importedCount + " employee accounts (Skipped " + skippedCount + " duplicates).",
-                null
-        ));
+                "Imported and provisioned " + importedCount + " employee accounts (Skipped " + skippedCount
+                        + " duplicates).",
+                null));
 
         log.info("Roster provisioning completed: {} imported, {} skipped", importedCount, skippedCount);
 
@@ -127,12 +134,13 @@ public class EmployeeOnboardingService {
                 "importedCount", importedCount,
                 "skippedCount", skippedCount,
                 "provisionedEmployeeCodes", provisionedCodes,
-                "message", "Successfully provisioned " + importedCount + " employee accounts with activation invitations."
-        );
+                "message",
+                "Successfully provisioned " + importedCount + " employee accounts with activation invitations.");
     }
 
     /**
-     * Registers a single newly joined employee with AIS-EMP-XXXX generation and activation email token.
+     * Registers a single newly joined employee with AIS-EMP-XXXX generation and
+     * activation email token.
      */
     @Transactional
     public EmployeeDetailDto registerNewEmployee(NewEmployeeRegistrationRequest req, String adminUsername) {
@@ -160,23 +168,25 @@ public class EmployeeOnboardingService {
                 employeeCode,
                 req.department() != null ? req.department().trim() : "Engineering",
                 req.designation() != null ? req.designation().trim() : "Technical Employee",
-                req.phone()
-        );
+                req.phone());
         employee.setAccountStatus(AccountStatus.PENDING_ACTIVATION);
         employee.setExamEligibility(req.examEligibility() != null ? req.examEligibility() : ExamEligibility.ELIGIBLE);
         employee.setActivationToken(token);
         employee.setActivationTokenExpiry(expiry);
-        employee.setJoiningDate(req.joiningDate() != null ? req.joiningDate() : Instant.now().toString().substring(0, 10));
+        employee.setJoiningDate(
+                req.joiningDate() != null ? req.joiningDate() : Instant.now().toString().substring(0, 10));
         employee.setAssignedExamIds(req.assignedExamIds() != null ? req.assignedExamIds() : "ALL");
         employee = employeeRepository.save(employee);
+
+        String activationUrl = clientBaseUrl + "/activate-account?token=" + token;
+        emailService.sendActivationEmail(email, req.fullName(), employeeCode, activationUrl);
 
         auditLogRepository.save(new AuditLog(
                 adminUsername != null ? adminUsername : "admin",
                 "EMPLOYEE_REGISTRATION",
                 "SUCCESS",
                 "Registered new employee " + employeeCode + " (" + req.fullName() + ", " + email + ").",
-                null
-        ));
+                null));
 
         return toDto(employee);
     }
@@ -199,8 +209,10 @@ public class EmployeeOnboardingService {
         Employee employee = employeeRepository.findByActivationToken(req.token().trim())
                 .orElseThrow(() -> new IllegalArgumentException("Invalid or expired activation link."));
 
-        if (employee.getActivationTokenExpiry() != null && employee.getActivationTokenExpiry().isBefore(Instant.now())) {
-            throw new IllegalStateException("Activation link has expired. Please request a new activation email from your administrator.");
+        if (employee.getActivationTokenExpiry() != null
+                && employee.getActivationTokenExpiry().isBefore(Instant.now())) {
+            throw new IllegalStateException(
+                    "Activation link has expired. Please request a new activation email from your administrator.");
         }
 
         User user = employee.getUser();
@@ -218,8 +230,7 @@ public class EmployeeOnboardingService {
                 "ACCOUNT_ACTIVATION",
                 "SUCCESS",
                 "Employee account " + employee.getEmployeeCode() + " activated successfully.",
-                null
-        ));
+                null));
 
         log.info("Employee account {} ({}) activated successfully.", employee.getEmployeeCode(), user.getEmail());
 
@@ -229,8 +240,7 @@ public class EmployeeOnboardingService {
                 "fullName", user.getFullName(),
                 "username", user.getUsername(),
                 "email", user.getEmail(),
-                "message", "Account successfully activated! You may now log in to AI SAMRAT Assessment Hub."
-        );
+                "message", "Account successfully activated! You may now log in to AI SAMRAT Assessment Hub.");
     }
 
     /**
@@ -243,26 +253,33 @@ public class EmployeeOnboardingService {
 
         String newToken = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "");
         employee.setActivationToken(newToken);
-        employee.setActivationTokenExpiry(Instant.now().plus(48, ChronoUnit.HOURS));
+        employee.setActivationTokenExpiry(Instant.now().plus(3, ChronoUnit.HOURS));
         employeeRepository.save(employee);
 
         auditLogRepository.save(new AuditLog(
                 adminUsername != null ? adminUsername : "admin",
                 "RESEND_ACTIVATION",
                 "SENT",
-                "Resent activation email to " + employee.getUser().getEmail() + " (" + employee.getEmployeeCode() + ").",
-                null
-        ));
+                "Resent activation email to " + employee.getUser().getEmail() + " (" + employee.getEmployeeCode()
+                        + ").",
+                null));
 
         String activationUrl = clientBaseUrl + "/activate-account?token=" + newToken;
+        boolean emailSent = emailService.sendActivationEmail(
+                employee.getUser().getEmail(),
+                employee.getUser().getFullName(),
+                employee.getEmployeeCode(),
+                activationUrl);
 
         return Map.of(
                 "success", true,
+                "emailSent", emailSent,
                 "employeeCode", employee.getEmployeeCode(),
                 "email", employee.getUser().getEmail(),
                 "activationUrl", activationUrl,
-                "message", "New activation email issued successfully. Token valid for 48 hours."
-        );
+                "message", emailSent
+                        ? "Activation email sent via SMTP successfully. Token valid for 3 hours."
+                        : "Activation token generated (configure SMTP credentials in .env to send emails).");
     }
 
     @Transactional(readOnly = true)
@@ -288,8 +305,7 @@ public class EmployeeOnboardingService {
                 "EMPLOYEE_STATUS_UPDATE",
                 status.name(),
                 "Updated employee " + employee.getEmployeeCode() + " status to " + status,
-                null
-        ));
+                null));
 
         return toDto(employee);
     }
@@ -305,9 +321,9 @@ public class EmployeeOnboardingService {
                 adminUsername,
                 "EXAM_ASSIGNMENT",
                 "UPDATED",
-                "Updated examination assignments for " + employee.getEmployeeCode() + ": " + employee.getAssignedExamIds(),
-                null
-        ));
+                "Updated examination assignments for " + employee.getEmployeeCode() + ": "
+                        + employee.getAssignedExamIds(),
+                null));
 
         return toDto(employee);
     }
@@ -342,8 +358,6 @@ public class EmployeeOnboardingService {
                 emp.getAccountStatus() == AccountStatus.ACTIVE,
                 0,
                 0.0,
-                emp.getCreatedAt().toString()
-        );
+                emp.getCreatedAt().toString());
     }
 }
-

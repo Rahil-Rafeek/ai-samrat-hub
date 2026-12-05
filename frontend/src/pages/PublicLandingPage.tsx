@@ -131,7 +131,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
 
   const tickerItems = [
     'Assessment Tracks',
-    'Employee Skill Evaluation',
+    'Student Skill Evaluation',
     'Digital Credentials',
     'Enterprise Assessment',
     'Verified Competency Framework',
@@ -176,7 +176,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
     {
       step: '01',
       title: 'Access Your Assessment',
-      description: 'Sign in securely using your registered enterprise employee credentials.',
+      description: 'Sign in securely using your registered enterprise student credentials.',
       icon: Lock,
     },
     {
@@ -206,13 +206,13 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       icon: Code2,
     },
     {
-      title: 'Employee Performance Insights',
+      title: 'Student Performance Insights',
       description: 'Objective performance metrics and category-level skill breakdowns providing clear visibility into technical proficiencies.',
       icon: BarChart3,
     },
     {
       title: 'Structured Certification',
-      description: 'Tamper-evident digital credentials that authenticate employee competency and support enterprise career milestones.',
+      description: 'Tamper-evident digital credentials that authenticate student competency and support enterprise career milestones.',
       icon: FileCheck2,
     },
     {
@@ -306,7 +306,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
               onClick={onGoToLogin}
               className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-[0.98] shadow-sm hover:shadow transition-all flex items-center space-x-2"
             >
-              <span>Employee Sign In</span>
+              <span>Student Sign In</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -358,7 +358,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             </h1>
 
             <p className="text-base sm:text-lg text-slate-600 max-w-xl leading-relaxed">
-              AI SAMRAT provides a structured platform for enterprise technical assessments, employee skill evaluation and verified professional credentials.
+              AI SAMRAT provides a structured platform for enterprise technical assessments, student skill evaluation and verified professional credentials.
             </p>
 
             <div className="pt-2 flex flex-wrap items-center gap-3.5">
@@ -366,7 +366,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 onClick={onGoToLogin}
                 className="px-6 py-3.5 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-[0.98] shadow-md hover:shadow-lg transition-all flex items-center space-x-2"
               >
-                <span>Employee Sign In</span>
+                <span>Student Sign In</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
 
@@ -1038,7 +1038,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 Verify Credential
               </button>
               <button onClick={onGoToLogin} className="hover:text-blue-700 transition">
-                Employee Sign In
+                Student Sign In
               </button>
             </div>
           </div>
