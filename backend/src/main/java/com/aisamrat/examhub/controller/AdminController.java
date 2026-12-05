@@ -37,6 +37,7 @@ public class AdminController {
     private final PasswordEncoder passwordEncoder;
     private final com.aisamrat.examhub.service.EmployeeOnboardingService onboardingService;
     private final com.aisamrat.examhub.service.IntelligenceService intelligenceService;
+    private final com.aisamrat.examhub.service.QuestionPaperPdfService questionPaperPdfService;
 
     public AdminController(
             ReportingService reportingService,
@@ -49,7 +50,8 @@ public class AdminController {
             AuditLogRepository auditLogRepository,
             PasswordEncoder passwordEncoder,
             com.aisamrat.examhub.service.EmployeeOnboardingService onboardingService,
-            com.aisamrat.examhub.service.IntelligenceService intelligenceService) {
+            com.aisamrat.examhub.service.IntelligenceService intelligenceService,
+            com.aisamrat.examhub.service.QuestionPaperPdfService questionPaperPdfService) {
         this.reportingService = reportingService;
         this.backupService = backupService;
         this.attemptRepository = attemptRepository;
@@ -61,6 +63,7 @@ public class AdminController {
         this.passwordEncoder = passwordEncoder;
         this.onboardingService = onboardingService;
         this.intelligenceService = intelligenceService;
+        this.questionPaperPdfService = questionPaperPdfService;
     }
 
     @GetMapping("/dashboard/stats")
@@ -99,11 +102,32 @@ public class AdminController {
         try {
             byte[] bytes = reportingService.generateQuestionBankExcel(subject);
             return ResponseEntity.ok()
-                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"AI_SAMRAT_Question_Bank_600.xlsx\"")
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"AI_SAMRAT_Question_Bank.xlsx\"")
                     .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                     .body(bytes);
         } catch (Exception e) {
             return ResponseEntity.internalServerError().build();
+        }
+    }
+
+    @PostMapping(value = "/questions/upload-pdf", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> uploadQuestionPaperPdf(
+            @RequestParam("questionPdf") org.springframework.web.multipart.MultipartFile questionPdf,
+            @RequestParam(value = "answerKeyFile", required = false) org.springframework.web.multipart.MultipartFile answerKeyFile,
+            @RequestParam(value = "answerKeyText", required = false) String answerKeyText,
+            @RequestParam("subject") String subject,
+            @RequestParam(value = "durationMinutes", required = false, defaultValue = "60") Integer durationMinutes,
+            @RequestParam(value = "marksPerQuestion", required = false, defaultValue = "2.0") Double marksPerQuestion,
+            @RequestParam(value = "passingPercentage", required = false, defaultValue = "60.0") Double passingPercentage
+    ) {
+        try {
+            return ResponseEntity.ok(questionPaperPdfService.uploadAndGenerateFourSets(
+                    questionPdf, answerKeyFile, answerKeyText, subject, durationMinutes, marksPerQuestion, passingPercentage
+            ));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("message", "Failed to process PDF: " + e.getMessage()));
         }
     }
 

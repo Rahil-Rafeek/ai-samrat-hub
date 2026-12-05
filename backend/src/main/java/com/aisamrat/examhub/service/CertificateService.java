@@ -222,7 +222,7 @@ public class CertificateService {
         PdfWriter writer = PdfWriter.getInstance(document, out);
         document.open();
 
-        PdfContentByte cb = writer.getDirectContent();
+        PdfContentByte cb = writer.getDirectContentUnder();
         float pageWidth = PageSize.A4.rotate().getWidth();
         float pageHeight = PageSize.A4.rotate().getHeight();
 

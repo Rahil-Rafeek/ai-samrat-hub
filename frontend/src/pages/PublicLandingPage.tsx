@@ -31,12 +31,14 @@ import {
 
 interface PublicLandingPageProps {
   onGoToLogin: () => void;
+  onGoToAdminLogin?: () => void;
   onGoToRegister: () => void;
   onGoToVerify: (code?: string) => void;
 }
 
 export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   onGoToLogin,
+  onGoToAdminLogin,
   onGoToVerify,
 }) => {
   const [certInput, setCertInput] = useState('');
@@ -292,6 +294,14 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
           </nav>
 
           <div className="flex items-center space-x-3">
+            {onGoToAdminLogin && (
+              <button
+                onClick={onGoToAdminLogin}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 active:scale-[0.98] transition-all flex items-center space-x-1.5"
+              >
+                <span>Admin Sign In</span>
+              </button>
+            )}
             <button
               onClick={onGoToLogin}
               className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 active:scale-[0.98] shadow-sm hover:shadow transition-all flex items-center space-x-2"

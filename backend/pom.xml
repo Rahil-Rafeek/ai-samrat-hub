@@ -87,6 +87,13 @@
             <artifactId>openpdf</artifactId>
             <version>${openpdf.version}</version>
         </dependency>
+
+        <!-- PDF Text Extraction (Apache PDFBox) -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>3.0.3</version>
+        </dependency>
         
         <!-- QR Code Generation (ZXing) -->
         <dependency>

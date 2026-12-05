@@ -20,7 +20,6 @@ import { proctoringMedia } from './services/proctoring';
 export const App: React.FC = () => {
   const { user, loading } = useAuth();
   const [currentView, setCurrentView] = useState<string>('dashboard');
-  const [loginInitialMode, setLoginInitialMode] = useState<'register' | 'login'>('login');
 
   // Exam flow states
   const [selectedExamForInstructions, setSelectedExamForInstructions] = useState<Examination | null>(null);
@@ -46,13 +45,17 @@ export const App: React.FC = () => {
       } else if (certParam) {
         setVerifyCode(certParam);
         setCurrentView('verify');
+      } else if (window.location.pathname.includes('admin-login') || urlParams.get('portal') === 'admin') {
+        setCurrentView('admin-login');
+      } else if (window.location.pathname.includes('login')) {
+        setCurrentView('login');
       }
     }
   }, []);
 
   // When user logs in, immediately redirect from login/landing/activate to dashboard (first part of main navigation)
   useEffect(() => {
-    if (user && (currentView === 'login' || currentView === 'landing' || currentView === 'activate')) {
+    if (user && (currentView === 'login' || currentView === 'admin-login' || currentView === 'landing' || currentView === 'activate')) {
       setCurrentView('dashboard');
     }
   }, [user, currentView]);
@@ -97,10 +100,11 @@ export const App: React.FC = () => {
 
   // Not Logged In
   if (!user) {
-    if (currentView === 'login') {
+    if (currentView === 'login' || currentView === 'admin-login') {
       return (
         <LoginPage
-          initialMode={loginInitialMode}
+          portal={currentView === 'admin-login' ? 'admin' : 'employee'}
+          onSwitchPortal={(target) => setCurrentView(target === 'admin' ? 'admin-login' : 'login')}
           onBackToLanding={() => setCurrentView('landing')}
           onVerifyClick={() => {
             setVerifyCode('');
@@ -117,14 +121,9 @@ export const App: React.FC = () => {
     // Default unauthenticated view: Public Landing & Verification Interface (INTERFACE 1)
     return (
       <PublicLandingPage
-        onGoToLogin={() => {
-          setLoginInitialMode('login');
-          setCurrentView('login');
-        }}
-        onGoToRegister={() => {
-          setLoginInitialMode('register');
-          setCurrentView('login');
-        }}
+        onGoToLogin={() => setCurrentView('login')}
+        onGoToAdminLogin={() => setCurrentView('admin-login')}
+        onGoToRegister={() => setCurrentView('login')}
         onGoToVerify={(code) => {
           if (code) setVerifyCode(code);
           setCurrentView('verify');
@@ -160,9 +159,9 @@ export const App: React.FC = () => {
           proctoringMedia.stopAll();
           try {
             if (typeof document !== 'undefined' && document.fullscreenElement) {
-              document.exitFullscreen().catch(() => {});
+              document.exitFullscreen().catch(() => { });
             }
-          } catch {}
+          } catch { }
           setActiveExamData(null);
           setExamResult(result);
           setCurrentView('result');
@@ -171,9 +170,9 @@ export const App: React.FC = () => {
           proctoringMedia.stopAll();
           try {
             if (typeof document !== 'undefined' && document.fullscreenElement) {
-              document.exitFullscreen().catch(() => {});
+              document.exitFullscreen().catch(() => { });
             }
-          } catch {}
+          } catch { }
           setActiveExamData(null);
           setCurrentView('dashboard');
         }}

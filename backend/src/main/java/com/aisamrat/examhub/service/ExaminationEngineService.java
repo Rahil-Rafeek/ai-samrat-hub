@@ -96,11 +96,11 @@ public class ExaminationEngineService {
             return buildActiveExamResponse(existing, now);
         }
 
-        // 2. Create NEW Attempt with Backend-side Randomization
+        // 2. Create NEW Attempt with Backend-side Randomization across 4 sets (A, B, C, D)
         String assignedSet = request.setName();
-        if (assignedSet == null || (!assignedSet.equalsIgnoreCase("A") && !assignedSet.equalsIgnoreCase("B"))) {
-            // Randomly assign Set A or Set B
-            assignedSet = secureRandom.nextBoolean() ? "A" : "B";
+        List<String> validSets = List.of("A", "B", "C", "D");
+        if (assignedSet == null || !validSets.contains(assignedSet.toUpperCase())) {
+            assignedSet = validSets.get(secureRandom.nextInt(validSets.size()));
         } else {
             assignedSet = assignedSet.toUpperCase();
         }
@@ -111,15 +111,19 @@ public class ExaminationEngineService {
             pool = questionRepository.findBySubject(exam.getSubject());
         }
 
-        if (pool.size() < 50) {
-            throw new IllegalStateException("Question bank has insufficient questions for " + exam.getSubject() + " Set " + assignedSet + " (Available: " + pool.size() + ", Required: 50)");
+        if (pool.isEmpty()) {
+            throw new IllegalStateException("No questions available for " + exam.getSubject() + ". Please upload a question paper first.");
         }
+
+        int targetCount = (exam.getTotalQuestions() != null && exam.getTotalQuestions() > 0)
+                ? Math.min(exam.getTotalQuestions(), pool.size())
+                : pool.size();
 
         // Shuffle Question order independently
         List<Question> randomizedQuestions = new ArrayList<>(pool);
         Collections.shuffle(randomizedQuestions, secureRandom);
-        if (randomizedQuestions.size() > 50) {
-            randomizedQuestions = randomizedQuestions.subList(0, 50);
+        if (randomizedQuestions.size() > targetCount) {
+            randomizedQuestions = randomizedQuestions.subList(0, targetCount);
         }
 
         ExaminationAttempt attempt = new ExaminationAttempt();
@@ -130,7 +134,7 @@ public class ExaminationEngineService {
         attempt.setStatus(AttemptStatus.IN_PROGRESS);
         attempt.setStartedAt(now);
         attempt.setExpectedEndTime(now.plusSeconds((long) exam.getDurationMinutes() * 60));
-        attempt.setTotalQuestions(50);
+        attempt.setTotalQuestions(randomizedQuestions.size());
         attempt.setAnsweredCount(0);
         attempt.setTabSwitchViolations(0);
         attempt.setFullscreenExitViolations(0);
@@ -551,6 +555,37 @@ public class ExaminationEngineService {
             certCode = certificateService.getCertificateCodeForAttempt(attempt.getId());
         }
 
+        List<AttemptQuestion> attemptQuestions = attemptQuestionRepository.findByAttemptIdOrderByDisplayOrderAsc(attempt.getId());
+        List<AnswerComparisonDto> comparisons = new ArrayList<>();
+        int correctCount = 0;
+
+        for (AttemptQuestion aq : attemptQuestions) {
+            Map<String, String> opts = new LinkedHashMap<>();
+            opts.put("A", aq.getOptionAText());
+            opts.put("B", aq.getOptionBText());
+            opts.put("C", aq.getOptionCText());
+            opts.put("D", aq.getOptionDText());
+
+            String selectedOpt = aq.getSelectedOption();
+            String selectedText = selectedOpt != null ? opts.get(selectedOpt) : null;
+            String correctOpt = aq.getCorrectOptionDisplay();
+            String correctText = correctOpt != null ? opts.get(correctOpt) : null;
+            boolean isCorrect = Boolean.TRUE.equals(aq.getCorrect());
+            if (isCorrect) correctCount++;
+
+            comparisons.add(new AnswerComparisonDto(
+                    aq.getDisplayOrder(),
+                    aq.getQuestion().getQuestionText(),
+                    opts,
+                    selectedOpt,
+                    selectedText,
+                    correctOpt,
+                    correctText,
+                    isCorrect,
+                    aq.getMarksAwarded() != null ? aq.getMarksAwarded() : 0.0
+            ));
+        }
+
         return new SubmitExamResponse(
                 attempt.getAttemptUuid(),
                 attempt.getStatus(),
@@ -561,7 +596,11 @@ public class ExaminationEngineService {
                 grade,
                 grade.getDisplayName(),
                 certCode,
-                attempt.getTerminationReason() != null ? attempt.getTerminationReason() : "Examination submitted successfully."
+                attempt.getTerminationReason() != null ? attempt.getTerminationReason() : "Examination submitted successfully.",
+                attempt.getTotalQuestions() != null ? attempt.getTotalQuestions() : comparisons.size(),
+                attempt.getAnsweredCount() != null ? attempt.getAnsweredCount() : 0,
+                correctCount,
+                comparisons
         );
     }
 

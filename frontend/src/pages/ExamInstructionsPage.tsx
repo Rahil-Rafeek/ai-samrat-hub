@@ -104,9 +104,13 @@ export const ExamInstructionsPage: React.FC<ExamInstructionsPageProps> = ({
     setErrorMsg(null);
 
     try {
-      // If camera wasn't pre-tested, request now
+      // Request camera if not already active, but don't block exam launch if unavailable/timed out
       if (!proctoringMedia.getWebcamStream()) {
-        await proctoringMedia.requestWebcam();
+        try {
+          await proctoringMedia.requestWebcam();
+        } catch {
+          // Proceed without webcam if hardware/permission is unavailable
+        }
       }
 
       // Enter fullscreen automatically

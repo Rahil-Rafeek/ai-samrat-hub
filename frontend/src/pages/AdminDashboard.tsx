@@ -67,6 +67,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const [intelligence, setIntelligence] = useState<IntelligenceSummaryDto | null>(null);
   const [systemHealth, setSystemHealth] = useState<SystemHealthDto | null>(null);
 
+  // Question Paper PDF Upload & 4-Set Generator state
+  const [pdfSubject, setPdfSubject] = useState<string>('');
+  const [pdfDuration, setPdfDuration] = useState<number>(60);
+  const [pdfMarks, setPdfMarks] = useState<number>(2);
+  const [pdfPassing, setPdfPassing] = useState<number>(60);
+  const [questionPdfFile, setQuestionPdfFile] = useState<File | null>(null);
+  const [answerKeyFile, setAnswerKeyFile] = useState<File | null>(null);
+  const [answerKeyText, setAnswerKeyText] = useState<string>('');
+  const [uploadingPdf, setUploadingPdf] = useState<boolean>(false);
+  const [pdfUploadResult, setPdfUploadResult] = useState<string | null>(null);
+  const [pdfUploadError, setPdfUploadError] = useState<string | null>(null);
+
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
@@ -137,6 +149,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   useEffect(() => {
     fetchAllData();
   }, []);
+
+  const handleUploadQuestionPaperPdf = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!questionPdfFile) {
+      setPdfUploadError('Please select a Question Paper PDF file.');
+      return;
+    }
+    if (!pdfSubject.trim()) {
+      setPdfUploadError('Please enter an Exam / Subject title.');
+      return;
+    }
+
+    setUploadingPdf(true);
+    setPdfUploadError(null);
+    setPdfUploadResult(null);
+
+    try {
+      const formData = new FormData();
+      formData.append('questionPdf', questionPdfFile);
+      if (answerKeyFile) formData.append('answerKeyFile', answerKeyFile);
+      if (answerKeyText.trim()) formData.append('answerKeyText', answerKeyText.trim());
+      formData.append('subject', pdfSubject.trim());
+      formData.append('durationMinutes', String(pdfDuration));
+      formData.append('marksPerQuestion', String(pdfMarks));
+      formData.append('passingPercentage', String(pdfPassing));
+
+      const res = await apiRequest<any>('/admin/questions/upload-pdf', {
+        method: 'POST',
+        body: formData,
+      });
+
+      setPdfUploadResult(
+        `Parsed ${res.questionsParsed} questions (${res.matchedAnswers} answers matched) and randomly arranged into 4 sets (A, B, C, D). Exam "${res.subject}" is now active for employees.`
+      );
+      setQuestionPdfFile(null);
+      setAnswerKeyFile(null);
+      setAnswerKeyText('');
+      apiRequest<any[]>('/admin/questions').then(setQuestions).catch(console.error);
+      apiRequest<Examination[]>('/admin/examinations').then(setExaminations).catch(console.error);
+    } catch (err: any) {
+      setPdfUploadError(err.message || 'Failed to upload question paper PDF.');
+    } finally {
+      setUploadingPdf(false);
+    }
+  };
 
   // Fetch contextual tab data on demand
   useEffect(() => {
@@ -687,7 +744,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
             <div>
               <h2 className="text-lg font-bold text-slate-900">Examination Management</h2>
               <p className="text-xs text-slate-500">
-                Configure 12 standardized examination templates across 6 technical domains with 3-warning proctoring policies.
+                Active examinations generated from uploaded question papers.
               </p>
             </div>
 
@@ -701,7 +758,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 <span>{exportingSection === 'examinations' ? 'Exporting...' : 'Export Exam Catalog (.xlsx)'}</span>
               </button>
               <span className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200">
-                12 Standardized Modules Active
+                {examinations.length} Active {examinations.length === 1 ? 'Exam' : 'Exams'}
               </span>
             </div>
           </div>
@@ -710,13 +767,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs">
               <span className="text-[11px] text-slate-500 font-semibold block">Total Active Exams</span>
-              <div className="text-2xl font-extrabold text-slate-900 mt-1">{examinations.length || 12}</div>
-              <span className="text-[10px] text-slate-400">Sets A & B per Subject</span>
+              <div className="text-2xl font-extrabold text-slate-900 mt-1">{examinations.length}</div>
+              <span className="text-[10px] text-slate-400">From uploaded PDFs</span>
             </div>
             <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs">
-              <span className="text-[11px] text-slate-500 font-semibold block">Questions per Paper</span>
-              <div className="text-2xl font-extrabold text-blue-700 mt-1">50 MCQs</div>
-              <span className="text-[10px] text-slate-400">100.0 Total Marks</span>
+              <span className="text-[11px] text-slate-500 font-semibold block">Randomization</span>
+              <div className="text-2xl font-extrabold text-blue-700 mt-1">4 Sets</div>
+              <span className="text-[10px] text-slate-400">Sets A, B, C, D</span>
             </div>
             <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs">
               <span className="text-[11px] text-slate-500 font-semibold block">Passing Threshold</span>
@@ -731,22 +788,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
           </div>
 
           {/* Filter Bar */}
-          <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-xl border border-slate-200">
-            <span className="text-xs font-semibold text-slate-500 mr-1">Subject Filter:</span>
-            {['All', 'Artificial Intelligence', 'Machine Learning', 'Data Science', 'Java Programming', 'Web Development', 'Shell Scripting'].map((sub) => (
-              <button
-                key={sub}
-                onClick={() => setExamSubjectFilter(sub)}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
-                  examSubjectFilter === sub
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {sub}
-              </button>
-            ))}
-          </div>
+          {examinations.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 bg-white p-3 rounded-xl border border-slate-200">
+              <span className="text-xs font-semibold text-slate-500 mr-1">Subject Filter:</span>
+              {['All', ...Array.from(new Set(examinations.map((ex: any) => ex.subject)))].map((sub: any) => (
+                <button
+                  key={sub}
+                  onClick={() => setExamSubjectFilter(sub)}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold transition ${
+                    examSubjectFilter === sub
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {sub}
+                </button>
+              ))}
+            </div>
+          )}
 
           {/* Examinations Table */}
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
@@ -764,22 +823,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {(examinations.length > 0 ? examinations : [
-                  { id: 1, code: 'AI_EXAM_A', title: 'Artificial Intelligence Technical Assessment (Set A)', subject: 'Artificial Intelligence', setName: 'A', durationMinutes: 60, totalQuestions: 50, totalMarks: 100, passingPercentage: 60, tabSwitchLimit: 3 },
-                  { id: 2, code: 'AI_EXAM_B', title: 'Artificial Intelligence Technical Assessment (Set B)', subject: 'Artificial Intelligence', setName: 'B', durationMinutes: 60, totalQuestions: 50, totalMarks: 100, passingPercentage: 60, tabSwitchLimit: 3 },
-                  { id: 3, code: 'ML_EXAM_A', title: 'Machine Learning Technical Assessment (Set A)', subject: 'Machine Learning', setName: 'A', durationMinutes: 60, totalQuestions: 50, totalMarks: 100, passingPercentage: 60, tabSwitchLimit: 3 },
-                  { id: 4, code: 'ML_EXAM_B', title: 'Machine Learning Technical Assessment (Set B)', subject: 'Machine Learning', setName: 'B', durationMinutes: 60, totalQuestions: 50, totalMarks: 100, passingPercentage: 60, tabSwitchLimit: 3 },
-                  { id: 5, code: 'DS_EXAM_A', title: 'Data Science Technical Assessment (Set A)', subject: 'Data Science', setName: 'A', durationMinutes: 60, totalQuestions: 50, totalMarks: 100, passingPercentage: 60, tabSwitchLimit: 3 },
-                  { id: 6, code: 'DS_EXAM_B', title: 'Data Science Technical Assessment (Set B)', subject: 'Data Science', setName: 'B', durationMinutes: 60, totalQuestions: 50, totalMarks: 100, passingPercentage: 60, tabSwitchLimit: 3 },
-                  { id: 7, code: 'JAVA_EXAM_A', title: 'Java Programming Technical Assessment (Set A)', subject: 'Java Programming', setName: 'A', durationMinutes: 60, totalQuestions: 50, totalMarks: 100, passingPercentage: 60, tabSwitchLimit: 3 },
-                  { id: 8, code: 'JAVA_EXAM_B', title: 'Java Programming Technical Assessment (Set B)', subject: 'Java Programming', setName: 'B', durationMinutes: 60, totalQuestions: 50, totalMarks: 100, passingPercentage: 60, tabSwitchLimit: 3 },
-                  { id: 9, code: 'WEB_EXAM_A', title: 'Web Development Technical Assessment (Set A)', subject: 'Web Development', setName: 'A', durationMinutes: 60, totalQuestions: 50, totalMarks: 100, passingPercentage: 60, tabSwitchLimit: 3 },
-                  { id: 10, code: 'WEB_EXAM_B', title: 'Web Development Technical Assessment (Set B)', subject: 'Web Development', setName: 'B', durationMinutes: 60, totalQuestions: 50, totalMarks: 100, passingPercentage: 60, tabSwitchLimit: 3 },
-                  { id: 11, code: 'SHELL_EXAM_A', title: 'Shell Scripting Technical Assessment (Set A)', subject: 'Shell Scripting', setName: 'A', durationMinutes: 60, totalQuestions: 50, totalMarks: 100, passingPercentage: 60, tabSwitchLimit: 3 },
-                  { id: 12, code: 'SHELL_EXAM_B', title: 'Shell Scripting Technical Assessment (Set B)', subject: 'Shell Scripting', setName: 'B', durationMinutes: 60, totalQuestions: 50, totalMarks: 100, passingPercentage: 60, tabSwitchLimit: 3 },
-                ])
-                  .filter((ex: any) => examSubjectFilter === 'All' || ex.subject === examSubjectFilter)
-                  .map((ex: any) => (
+                {examinations.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="p-8 text-center text-slate-500">
+                      No examinations yet. Upload a Question Paper PDF in the <span className="font-semibold text-blue-600">Question Bank</span> tab to create an exam automatically.
+                    </td>
+                  </tr>
+                ) : (
+                  examinations
+                    .filter((ex: any) => examSubjectFilter === 'All' || ex.subject === examSubjectFilter)
+                    .map((ex: any) => (
                     <tr key={ex.id || ex.code} className="hover:bg-slate-50/80 transition">
                       <td className="p-4 font-mono font-bold text-slate-800">{ex.code}</td>
                       <td className="p-4">
@@ -806,7 +859,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                         </span>
                       </td>
                     </tr>
-                  ))}
+                  )))}
               </tbody>
             </table>
           </div>
@@ -1194,11 +1247,148 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       {/* TAB 6: QUESTION BANK (600 MCQS) */}
       {activeTab === 'questions' && (
         <div className="space-y-6 animate-in fade-in duration-200">
+          {/* Upload Question Paper PDF & Answer Key -> Generate 4 Random Sets */}
+          <div className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-xs space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Upload Question Paper PDF &amp; Answer Key
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Upload your own MCQ question paper PDF and answer key. Questions are automatically parsed and randomly arranged into 4 sets (Set A, B, C, D) for employees.
+                </p>
+              </div>
+              <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 self-start md:self-auto">
+                4-Set Auto Randomizer (A / B / C / D)
+              </span>
+            </div>
+
+            {pdfUploadError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                {pdfUploadError}
+              </div>
+            )}
+
+            {pdfUploadResult && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium">
+                {pdfUploadResult}
+              </div>
+            )}
+
+            <form onSubmit={handleUploadQuestionPaperPdf} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Exam / Subject Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={pdfSubject}
+                    onChange={(e) => setPdfSubject(e.target.value)}
+                    placeholder="e.g. Java Assessment, Aptitude Test"
+                    className="w-full px-3 py-2 rounded-xl text-xs bg-white border border-slate-300 text-slate-800 focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Duration (Minutes)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    value={pdfDuration}
+                    onChange={(e) => setPdfDuration(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-xl text-xs bg-white border border-slate-300 text-slate-800 focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Marks / Q
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      step={0.5}
+                      value={pdfMarks}
+                      onChange={(e) => setPdfMarks(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded-xl text-xs bg-white border border-slate-300 text-slate-800 focus:outline-none focus:border-blue-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Pass %
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={pdfPassing}
+                      onChange={(e) => setPdfPassing(Number(e.target.value))}
+                      className="w-full px-3 py-2 rounded-xl text-xs bg-white border border-slate-300 text-slate-800 focus:outline-none focus:border-blue-600"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Question Paper PDF *
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pdf"
+                    required
+                    onChange={(e) => setQuestionPdfFile(e.target.files?.[0] || null)}
+                    className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 border border-slate-300 text-slate-700 file:mr-3 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Answer Key File (PDF / TXT / CSV — optional if pasted below)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pdf,.txt,.csv"
+                    onChange={(e) => setAnswerKeyFile(e.target.files?.[0] || null)}
+                    className="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 border border-slate-300 text-slate-700 file:mr-3 file:py-1 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Or Paste Answer Key (e.g., 1. A, 2. C, 3. B, 4. D)
+                </label>
+                <textarea
+                  rows={2}
+                  value={answerKeyText}
+                  onChange={(e) => setAnswerKeyText(e.target.value)}
+                  placeholder="1. A, 2. B, 3. C, 4. D ..."
+                  className="w-full px-3 py-2 rounded-xl text-xs bg-white border border-slate-300 text-slate-800 focus:outline-none focus:border-blue-600"
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={uploadingPdf}
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition shadow-xs"
+                >
+                  {uploadingPdf ? 'Parsing PDF & Generating 4 Sets...' : 'Upload PDF & Generate 4 Random Sets (A, B, C, D)'}
+                </button>
+              </div>
+            </form>
+          </div>
+
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-bold text-slate-900">Enterprise Question Bank (600 MCQs)</h2>
+              <h2 className="text-base font-bold text-slate-900">Question Bank ({questions.length} Questions)</h2>
               <p className="text-xs text-slate-500">
-                6 Technical Subjects × 2 Sets (Set A & B) × 50 MCQs with validated explanations.
+                Questions arranged across Sets A, B, C &amp; D from uploaded question papers.
               </p>
             </div>
 

@@ -230,6 +230,18 @@ export interface AuthResponse {
   designation?: string;
 }
 
+export interface AnswerComparison {
+  displayOrder: number;
+  questionText: string;
+  options: Record<string, string>;
+  selectedOption?: string | null;
+  selectedOptionText?: string | null;
+  correctOption: string;
+  correctOptionText?: string | null;
+  isCorrect: boolean;
+  marksAwarded: number;
+}
+
 export interface SubmitExamResponse {
   attemptUuid: string;
   status: AttemptStatus;
@@ -254,6 +266,7 @@ export interface SubmitExamResponse {
   submittedAt?: string;
   integrityScore?: number;
   certificateUrl?: string;
+  answerComparisons?: AnswerComparison[];
 }
 
 export interface BackupRecord {
