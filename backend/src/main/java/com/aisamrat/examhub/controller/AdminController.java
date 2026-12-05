@@ -38,6 +38,7 @@ public class AdminController {
     private final com.aisamrat.examhub.service.EmployeeOnboardingService onboardingService;
     private final com.aisamrat.examhub.service.IntelligenceService intelligenceService;
     private final com.aisamrat.examhub.service.QuestionPaperPdfService questionPaperPdfService;
+    private final ExaminationRepository examinationRepository;
 
     public AdminController(
             ReportingService reportingService,
@@ -51,7 +52,8 @@ public class AdminController {
             PasswordEncoder passwordEncoder,
             com.aisamrat.examhub.service.EmployeeOnboardingService onboardingService,
             com.aisamrat.examhub.service.IntelligenceService intelligenceService,
-            com.aisamrat.examhub.service.QuestionPaperPdfService questionPaperPdfService) {
+            com.aisamrat.examhub.service.QuestionPaperPdfService questionPaperPdfService,
+            ExaminationRepository examinationRepository) {
         this.reportingService = reportingService;
         this.backupService = backupService;
         this.attemptRepository = attemptRepository;
@@ -64,6 +66,7 @@ public class AdminController {
         this.onboardingService = onboardingService;
         this.intelligenceService = intelligenceService;
         this.questionPaperPdfService = questionPaperPdfService;
+        this.examinationRepository = examinationRepository;
     }
 
     @GetMapping("/dashboard/stats")
@@ -142,6 +145,26 @@ public class AdminController {
         } catch (Exception e) {
             return ResponseEntity.internalServerError().build();
         }
+    }
+
+    @DeleteMapping("/examinations/{id}")
+    @org.springframework.transaction.annotation.Transactional
+    public ResponseEntity<?> deleteExamination(@PathVariable Long id) {
+        Examination exam = examinationRepository.findById(id).orElse(null);
+        if (exam == null) {
+            return ResponseEntity.notFound().build();
+        }
+        String subject = exam.getSubject();
+        try {
+            examinationRepository.delete(exam);
+        } catch (Exception e) {
+            exam.setActive(false);
+            examinationRepository.save(exam);
+        }
+        if (examinationRepository.findBySubject(subject).stream().noneMatch(Examination::isActive)) {
+            questionRepository.deleteAll(questionRepository.findBySubject(subject));
+        }
+        return ResponseEntity.ok(Map.of("message", "Examination removed successfully."));
     }
 
     @GetMapping("/examinations/export-excel")

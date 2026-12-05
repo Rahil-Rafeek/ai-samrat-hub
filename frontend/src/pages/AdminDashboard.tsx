@@ -195,6 +195,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
     }
   };
 
+  const handleDeleteExamination = async (examId: number, title: string) => {
+    if (!window.confirm(`Remove "${title}" from assigned examinations?`)) return;
+    try {
+      await apiRequest(`/admin/examinations/${examId}`, { method: 'DELETE' });
+      setExaminations((prev) => prev.filter((ex) => ex.id !== examId));
+      apiRequest<any[]>('/admin/questions').then(setQuestions).catch(console.error);
+    } catch (err: any) {
+      alert(err.message || 'Failed to remove examination.');
+    }
+  };
+
   // Fetch contextual tab data on demand
   useEffect(() => {
     if (activeTab === 'questions' && questions.length === 0) {
@@ -820,12 +831,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                   <th className="p-4">Passing %</th>
                   <th className="p-4">Proctoring Policy</th>
                   <th className="p-4 text-center">Status</th>
+                  <th className="p-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {examinations.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="p-8 text-center text-slate-500">
+                    <td colSpan={9} className="p-8 text-center text-slate-500">
                       No examinations yet. Upload a Question Paper PDF in the <span className="font-semibold text-blue-600">Question Bank</span> tab to create an exam automatically.
                     </td>
                   </tr>
@@ -857,6 +869,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                           <CheckCircle2 className="w-3 h-3" />
                           <span>ACTIVE</span>
                         </span>
+                      </td>
+                      <td className="p-4 text-right">
+                        <button
+                          onClick={() => handleDeleteExamination(ex.id, ex.title)}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                        >
+                          Remove
+                        </button>
                       </td>
                     </tr>
                   )))}
