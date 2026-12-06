@@ -57,6 +57,9 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (user && (currentView === 'login' || currentView === 'admin-login' || currentView === 'landing' || currentView === 'activate')) {
       setCurrentView('dashboard');
+      if (typeof window !== 'undefined' && window.location.pathname !== '/AISamratAssessment') {
+        window.history.replaceState({}, '', '/AISamratAssessment');
+      }
     }
   }, [user, currentView]);
 

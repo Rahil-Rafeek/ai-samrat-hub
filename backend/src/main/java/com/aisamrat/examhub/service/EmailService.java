@@ -1,5 +1,6 @@
 package com.aisamrat.examhub.service;
 
+import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,6 +23,9 @@ public class EmailService {
     @Value("${examhub.mail.from:}")
     private String mailFrom;
 
+    @Value("${examhub.mail.sender-name:AisamratAssessment}")
+    private String mailSenderName;
+
     public EmailService(@Autowired(required = false) JavaMailSender mailSender) {
         this.mailSender = mailSender;
     }
@@ -41,16 +45,17 @@ public class EmailService {
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
 
             String fromAddress = (mailFrom != null && !mailFrom.isBlank()) ? mailFrom : smtpUsername;
-            helper.setFrom(fromAddress);
+            String senderName = (mailSenderName != null && !mailSenderName.isBlank()) ? mailSenderName : "AisamratAssessment";
+            helper.setFrom(new InternetAddress(fromAddress, senderName, "UTF-8"));
             helper.setTo(toEmail);
-            helper.setSubject("AI SAMRAT Assessment Hub - Activate Your Account (" + studentCode + ")");
+            helper.setSubject(senderName + " - Activate Your Account");
 
             String htmlBody = """
                     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background-color: #ffffff;">
-                      <h2 style="color: #0f172a; margin-bottom: 8px;">Welcome to AI SAMRAT Assessment Hub</h2>
+                      <h2 style="color: #0f172a; margin-bottom: 8px;">Welcome to %s</h2>
                       <p style="color: #475569; font-size: 14px;">Hello <strong>%s</strong>,</p>
                       <p style="color: #475569; font-size: 14px;">
-                        Your assessment portal account has been created (ID: <strong>%s</strong>).
+                        Your assessment portal account has been created.
                         Please click the button below to set your password and activate your account:
                       </p>
                       <div style="margin: 24px 0; text-align: center;">
@@ -58,15 +63,11 @@ public class EmailService {
                           Activate Account &amp; Set Password
                         </a>
                       </div>
-                      <p style="color: #64748b; font-size: 12px;">
-                        Or copy and paste this link into your browser:<br/>
-                        <a href="%s" style="color: #2563eb;">%s</a>
-                      </p>
                       <p style="color: #94a3b8; font-size: 11px; margin-top: 24px; border-top: 1px solid #f1f5f9; padding-top: 12px;">
                         This activation link expires in 3 hours.
                       </p>
                     </div>
-                    """.formatted(fullName, studentCode, activationLink, activationLink, activationLink);
+                    """.formatted(senderName, fullName, activationLink);
 
             helper.setText(htmlBody, true);
             mailSender.send(message);

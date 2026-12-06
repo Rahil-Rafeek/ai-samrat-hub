@@ -72,6 +72,8 @@ services:
       SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-}
       SPRING_MAIL_PASSWORD: ${SPRING_MAIL_PASSWORD:-}
       EXAMHUB_MAIL_FROM: ${EXAMHUB_MAIL_FROM:-}
+      EXAMHUB_MAIL_SENDER_NAME: ${EXAMHUB_MAIL_SENDER_NAME:-AisamratAssessment}
+      EXAMHUB_APP_BASE_URL: ${EXAMHUB_APP_BASE_URL:-http://AISamratAssessment}
     volumes:
       - certificates-data:/app/certificates
       - backups-data:/app/backups

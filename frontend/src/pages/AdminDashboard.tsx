@@ -79,6 +79,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const [pdfUploadResult, setPdfUploadResult] = useState<string | null>(null);
   const [pdfUploadError, setPdfUploadError] = useState<string | null>(null);
   const [rosterNotice, setRosterNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [sendingInviteId, setSendingInviteId] = useState<number | null>(null);
+  const [sentInviteIds, setSentInviteIds] = useState<Record<number, boolean>>({});
 
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -230,9 +232,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   };
 
   const handleResendActivation = async (empId: number) => {
+    if (sentInviteIds[empId]) {
+      setRosterNotice({
+        type: 'error',
+        text: 'An activation invitation has already been sent to this student.',
+      });
+      return;
+    }
     setRosterNotice(null);
+    setSendingInviteId(empId);
     try {
       const res: any = await apiRequest(`/admin/employees/${empId}/resend-activation`, { method: 'POST' });
+      if (res.emailSent !== false) {
+        setSentInviteIds((prev) => ({ ...prev, [empId]: true }));
+      }
       setRosterNotice({
         type: res.emailSent === false ? 'error' : 'success',
         text: res.message || 'Activation invitation resent successfully.',
@@ -243,6 +256,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
         type: 'error',
         text: `Error resending invitation: ${err.message}`,
       });
+    } finally {
+      setSendingInviteId(null);
     }
   };
 
@@ -628,7 +643,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
             <div>
               <h2 className="text-lg font-bold text-slate-900">Student Roster & Provisioning</h2>
               <p className="text-xs text-slate-500">
-                Manage all 43 student accounts extracted from roster screenshots, invitations, and access states.
+                Manage student accounts, activation invitations, and assessment access.
               </p>
             </div>
 
@@ -640,14 +655,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
               >
                 <Download className="w-4 h-4" />
                 <span>{exportingSection === 'students' ? 'Exporting...' : 'Export Students (.xlsx)'}</span>
-              </button>
-
-              <button
-                onClick={() => setShowRosterImportModal(true)}
-                className="flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 transition shadow-xs"
-              >
-                <Users className="w-4 h-4 text-blue-600" />
-                <span>Review Screenshot Roster (43)</span>
               </button>
 
               <button
@@ -684,7 +691,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
             <Search className="w-4 h-4 text-slate-400" />
             <input
               type="text"
-              placeholder="Search by Student ID, name, email or department..."
+              placeholder="Search by student name or email..."
               value={employeeSearch}
               onChange={(e) => setEmployeeSearch(e.target.value)}
               className="w-full text-xs bg-transparent focus:outline-none text-slate-800 placeholder-slate-400"
@@ -696,25 +703,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
                 <tr>
-                  <th className="p-4">Student ID</th>
                   <th className="p-4">Candidate Name</th>
                   <th className="p-4">Registered Email</th>
-                  <th className="p-4">Department & Role</th>
                   <th className="p-4">Account Status</th>
-                  <th className="p-4">Eligibility</th>
                   <th className="p-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {filteredEmployees.map((e) => (
                   <tr key={e.id} className="hover:bg-slate-50/80 transition">
-                    <td className="p-4 font-mono font-bold text-blue-700">{e.employeeCode}</td>
                     <td className="p-4 font-semibold text-slate-900">{e.fullName}</td>
                     <td className="p-4 text-slate-600">{e.email}</td>
-                    <td className="p-4">
-                      <div className="text-slate-900 font-medium">{e.department}</div>
-                      <div className="text-[11px] text-slate-500">{e.designation}</div>
-                    </td>
                     <td className="p-4">
                       {e.accountStatus === 'ACTIVE' ? (
                         <span className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center space-x-1 w-max">
@@ -732,19 +731,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                         </span>
                       )}
                     </td>
-                    <td className="p-4">
-                      <span className="text-[11px] font-medium text-slate-600">
-                        {e.examEligibility}
-                      </span>
-                    </td>
                     <td className="p-4 text-right space-x-2">
                       {e.accountStatus === 'PENDING_ACTIVATION' && (
                         <button
                           onClick={() => handleResendActivation(e.id)}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 transition"
-                          title="Resend Activation Invitation"
+                          disabled={sendingInviteId === e.id || !!sentInviteIds[e.id]}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                            sentInviteIds[e.id]
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200 cursor-not-allowed'
+                              : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border-blue-200 disabled:opacity-50'
+                          }`}
+                          title={sentInviteIds[e.id] ? 'Invitation already sent' : 'Send Activation Invitation'}
                         >
-                          Resend Invite
+                          {sendingInviteId === e.id
+                            ? 'Sending...'
+                            : sentInviteIds[e.id]
+                            ? 'Invite Sent ✓'
+                            : 'Resend Invite'}
                         </button>
                       )}
 
