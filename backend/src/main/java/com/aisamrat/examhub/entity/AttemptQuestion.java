@@ -45,6 +45,9 @@ public class AttemptQuestion {
     @Column(name = "selected_option", length = 1)
     private String selectedOption; // "A", "B", "C", "D" or null
 
+    @Column(name = "text_response", columnDefinition = "TEXT")
+    private String textResponse; // Pseudocode or written response
+
     @Column(name = "is_marked_for_review", nullable = false)
     private boolean isMarkedForReview = false;
 
@@ -91,6 +94,9 @@ public class AttemptQuestion {
 
     public String getSelectedOption() { return selectedOption; }
     public void setSelectedOption(String selectedOption) { this.selectedOption = selectedOption; }
+
+    public String getTextResponse() { return textResponse; }
+    public void setTextResponse(String textResponse) { this.textResponse = textResponse; }
 
     public boolean isMarkedForReview() { return isMarkedForReview; }
     public void setMarkedForReview(boolean markedForReview) { isMarkedForReview = markedForReview; }

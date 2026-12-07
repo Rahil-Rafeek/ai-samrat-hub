@@ -28,9 +28,11 @@ export interface QuestionDisplay {
   subject: string;
   topic: string;
   difficulty: string;
+  questionType?: string;
   questionText: string;
-  options: Record<string, string>; // {"A": text, "B": text, "C": text, "D": text}
+  options: Record<string, string>; // {"A": text, "B": text, "C": text, "D": text} or {"starter": ...}
   selectedOption: string | null;
+  textResponse?: string | null;
   isMarkedForReview: boolean;
   isVisited: boolean;
 }
@@ -40,6 +42,7 @@ export interface ActiveExam {
   employeeName: string;
   employeeCode: string;
   subject: string;
+  examType?: string;
   setName: string;
   status: AttemptStatus;
   durationMinutes: number;
@@ -72,6 +75,7 @@ export interface Examination {
   totalMarks: number;
   passingPercentage: number;
   proctoringMode: ProctoringMode;
+  examType?: string;
   isActive: boolean;
   instructions: string;
 }
@@ -82,9 +86,11 @@ export interface QuestionReview {
   subject: string;
   topic: string;
   difficulty: string;
+  questionType?: string;
   questionText: string;
   options: Record<string, string>;
   selectedOption: string | null;
+  textResponse?: string | null;
   correctOption: string;
   isCorrect: boolean;
   marksAwarded: number;
@@ -110,6 +116,7 @@ export interface SubmissionDetail {
   employeeCode: string;
   department: string;
   subject: string;
+  examType?: string;
   setName: string;
   originalScore: number;
   finalScore: number;
@@ -187,6 +194,7 @@ export interface LiveParticipant {
   employeeCode: string;
   department: string;
   subject: string;
+  examType?: string;
   setName: string;
   status: AttemptStatus;
   remainingSeconds: number;
@@ -232,10 +240,12 @@ export interface AuthResponse {
 
 export interface AnswerComparison {
   displayOrder: number;
+  questionType?: string;
   questionText: string;
   options: Record<string, string>;
   selectedOption?: string | null;
   selectedOptionText?: string | null;
+  textResponse?: string | null;
   correctOption: string;
   correctOptionText?: string | null;
   isCorrect: boolean;
@@ -245,6 +255,8 @@ export interface AnswerComparison {
 export interface SubmitExamResponse {
   attemptUuid: string;
   status: AttemptStatus;
+  evaluationStatus?: EvaluationStatus;
+  examType?: string;
   score: number;
   maxScore: number;
   percentage: number;

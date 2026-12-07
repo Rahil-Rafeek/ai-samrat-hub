@@ -60,6 +60,8 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const heartbeatRef = useRef<NodeJS.Timeout | null>(null);
   const faceTrackerRef = useRef<number | null>(null);
+  const pseudoSaveTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const [pseudoSyncStatus, setPseudoSyncStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   const currentQ = questions[currentIndex];
 
@@ -530,35 +532,82 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     };
   }, [reportViolation, isTerminated]);
 
-  // 6. Autosave Answer
-  const saveAnswer = async (qIndex: number, optionLetter: string | null, markForReview?: boolean) => {
+  // 6. Autosave Answer (supports both MCQ and PSEUDOCODE)
+  const isQuestionAnswered = (q: QuestionDisplay) =>
+    q.questionType === 'PSEUDOCODE'
+      ? !!(q.textResponse && q.textResponse.trim().length > 0)
+      : q.selectedOption !== null;
+
+  const saveAnswer = async (
+    qIndex: number,
+    optionLetter: string | null,
+    markForReview?: boolean,
+    textResp?: string | null
+  ) => {
     if (isTerminated) return;
     const targetQ = questions[qIndex];
     const newSelected = optionLetter;
     const newMarked = markForReview !== undefined ? markForReview : targetQ.isMarkedForReview;
+    const newText = textResp !== undefined ? textResp : (targetQ.textResponse ?? null);
 
     // Optimistic UI update
-    const updated = [...questions];
-    updated[qIndex] = {
-      ...targetQ,
-      selectedOption: newSelected,
-      isMarkedForReview: newMarked,
-      isVisited: true,
-    };
-    setQuestions(updated);
+    setQuestions((prev) =>
+      prev.map((q, idx) =>
+        idx === qIndex
+          ? {
+              ...q,
+              selectedOption: newSelected,
+              textResponse: newText,
+              isMarkedForReview: newMarked,
+              isVisited: true,
+            }
+          : q
+      )
+    );
 
     try {
+      setPseudoSyncStatus('saving');
       await apiRequest(`/employee/examinations/${exam.attemptUuid}/autosave`, {
         method: 'POST',
         body: JSON.stringify({
           displayOrder: targetQ.displayOrder,
           selectedOption: newSelected,
+          textResponse: newText,
           isMarkedForReview: newMarked,
           isVisited: true,
         }),
       });
+      setPseudoSyncStatus('saved');
     } catch (err) {
       console.error('Autosave failed:', err);
+      setPseudoSyncStatus('idle');
+    }
+  };
+
+  const handlePseudocodeChange = (value: string) => {
+    if (isTerminated) return;
+    const qIdx = currentIndex;
+    setQuestions((prev) =>
+      prev.map((q, idx) =>
+        idx === qIdx ? { ...q, textResponse: value, isVisited: true } : q
+      )
+    );
+    setPseudoSyncStatus('saving');
+    if (pseudoSaveTimerRef.current) {
+      clearTimeout(pseudoSaveTimerRef.current);
+    }
+    pseudoSaveTimerRef.current = setTimeout(() => {
+      saveAnswer(qIdx, null, undefined, value);
+    }, 600);
+  };
+
+  const flushPseudocodeIfPending = async () => {
+    if (pseudoSaveTimerRef.current) {
+      clearTimeout(pseudoSaveTimerRef.current);
+      pseudoSaveTimerRef.current = null;
+    }
+    if (currentQ?.questionType === 'PSEUDOCODE') {
+      await saveAnswer(currentIndex, null, currentQ.isMarkedForReview, currentQ.textResponse ?? '');
     }
   };
 
@@ -569,17 +618,23 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
   const handleClearResponse = () => {
     if (isTerminated) return;
-    saveAnswer(currentIndex, null);
+    if (currentQ.questionType === 'PSEUDOCODE') {
+      saveAnswer(currentIndex, null, undefined, '');
+    } else {
+      saveAnswer(currentIndex, null);
+    }
   };
 
   const handleToggleMarkForReview = () => {
     if (isTerminated) return;
-    saveAnswer(currentIndex, currentQ.selectedOption, !currentQ.isMarkedForReview);
+    saveAnswer(currentIndex, currentQ.selectedOption, !currentQ.isMarkedForReview, currentQ.textResponse);
   };
 
-  const handleSaveAndNext = () => {
+  const handleSaveAndNext = async () => {
     if (isTerminated) return;
-    if (!currentQ.isVisited) {
+    if (currentQ.questionType === 'PSEUDOCODE') {
+      await flushPseudocodeIfPending();
+    } else if (!currentQ.isVisited) {
       saveAnswer(currentIndex, currentQ.selectedOption);
     }
     if (currentIndex < questions.length - 1) {
@@ -587,16 +642,21 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     }
   };
 
-  const handlePrevious = () => {
+  const handlePrevious = async () => {
     if (isTerminated) return;
+    if (currentQ.questionType === 'PSEUDOCODE') {
+      await flushPseudocodeIfPending();
+    }
     if (currentIndex > 0) {
       setCurrentIndex((prev) => prev - 1);
     }
   };
 
-  const handleNavigateTo = (index: number) => {
+  const handleNavigateTo = async (index: number) => {
     if (isTerminated) return;
-    if (!currentQ.isVisited) {
+    if (currentQ.questionType === 'PSEUDOCODE') {
+      await flushPseudocodeIfPending();
+    } else if (!currentQ.isVisited) {
       saveAnswer(currentIndex, currentQ.selectedOption);
     }
     setCurrentIndex(index);
@@ -619,8 +679,9 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
   const handleFinalSubmit = async () => {
     setSubmitting(true);
-    terminateAllSecurityProtocols();
     try {
+      await flushPseudocodeIfPending();
+      terminateAllSecurityProtocols();
       const res: any = await apiRequest(`/employee/examinations/${exam.attemptUuid}/submit`, {
         method: 'POST',
       });
@@ -631,7 +692,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     }
   };
 
-  const answeredCount = questions.filter((q) => q.selectedOption !== null).length;
+  const answeredCount = questions.filter((q) => isQuestionAnswered(q)).length;
   const markedCount = questions.filter((q) => q.isMarkedForReview).length;
   const unansweredCount = questions.length - answeredCount;
 
@@ -645,14 +706,15 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const getPaletteClass = (q: QuestionDisplay, idx: number) => {
     const isCurrent = idx === currentIndex;
     const ring = isCurrent ? 'ring-2 ring-blue-600 ring-offset-2' : '';
+    const answered = isQuestionAnswered(q);
 
-    if (q.selectedOption && q.isMarkedForReview) {
+    if (answered && q.isMarkedForReview) {
       return `bg-emerald-600 text-white border-2 border-purple-500 font-bold ${ring}`;
     }
     if (q.isMarkedForReview) {
       return `bg-purple-600 text-white font-bold ${ring}`;
     }
-    if (q.selectedOption) {
+    if (answered) {
       return `bg-emerald-600 text-white font-bold ${ring}`;
     }
     if (q.isVisited) {
@@ -780,12 +842,71 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
             {/* Question Text Card */}
             <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
-              <h2 className="text-base md:text-lg font-semibold text-slate-900 leading-relaxed">
+              <h2 className="text-base md:text-lg font-semibold text-slate-900 leading-relaxed whitespace-pre-wrap">
                 {currentQ.questionText}
               </h2>
             </div>
 
-            {/* Shuffled Options (A, B, C, D) */}
+            {/* Pseudocode Editor OR Shuffled Options (A, B, C, D) */}
+            {currentQ.questionType === 'PSEUDOCODE' ? (
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center space-x-2">
+                    <span className="text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-lg">
+                      Pseudocode Response Editor
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      {pseudoSyncStatus === 'saving'
+                        ? 'Saving draft...'
+                        : pseudoSyncStatus === 'saved'
+                        ? 'Draft saved ✓'
+                        : 'Auto-saved on edit'}
+                    </span>
+                  </div>
+                  {currentQ.options?.starter && (
+                    <button
+                      type="button"
+                      disabled={isTerminated}
+                      onClick={() => handlePseudocodeChange(currentQ.options.starter)}
+                      className="text-xs font-semibold px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition"
+                    >
+                      Load Starter Template
+                    </button>
+                  )}
+                </div>
+
+                <textarea
+                  rows={14}
+                  disabled={isTerminated}
+                  value={currentQ.textResponse ?? ''}
+                  onChange={(e) => handlePseudocodeChange(e.target.value)}
+                  onBlur={() => flushPseudocodeIfPending()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Tab') {
+                      e.preventDefault();
+                      const el = e.currentTarget;
+                      const start = el.selectionStart;
+                      const end = el.selectionEnd;
+                      const val = el.value;
+                      const next = val.substring(0, start) + '  ' + val.substring(end);
+                      handlePseudocodeChange(next);
+                      requestAnimationFrame(() => {
+                        el.selectionStart = el.selectionEnd = start + 2;
+                      });
+                    }
+                  }}
+                  placeholder={`Write your pseudocode here...\n\nExample:\nALGORITHM SolveProblem(input)\n  INITIALIZE result = 0\n  FOR each item IN input DO\n    ...\n  END FOR\n  RETURN result\nEND ALGORITHM`}
+                  className="w-full p-4 rounded-2xl bg-slate-950 text-slate-100 font-mono text-xs md:text-sm leading-relaxed border border-slate-700 focus:outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/30 select-text resize-y"
+                />
+
+                <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
+                  <span>Tip: Press <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-300 rounded text-[10px]">Tab</kbd> to indent. Your pseudocode will be reviewed by Admin after submission.</span>
+                  <span className="font-mono">
+                    {(currentQ.textResponse || '').split('\n').length} lines • {(currentQ.textResponse || '').length} chars
+                  </span>
+                </div>
+              </div>
+            ) : (
             <div className="space-y-3 pt-1">
               {(['A', 'B', 'C', 'D'] as const).map((letter) => {
                 const optText = currentQ.options[letter];
@@ -820,6 +941,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 );
               })}
             </div>
+            )}
           </div>
 
           {/* Bottom Action Controls */}
@@ -847,7 +969,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 <span>{currentQ.isMarkedForReview ? 'Marked for Review' : 'Mark for Review'}</span>
               </button>
 
-              {currentQ.selectedOption && !isTerminated && (
+              {isQuestionAnswered(currentQ) && !isTerminated && (
                 <button
                   onClick={handleClearResponse}
                   className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition flex items-center space-x-1"

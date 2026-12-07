@@ -51,6 +51,12 @@ public class EvaluationService {
             list = submissionRepository.findAll();
         }
 
+        list = list.stream()
+                .sorted(Comparator
+                        .comparing((Submission s) -> s.getEvaluationStatus() == EvaluationStatus.PENDING_REVIEW ? 0 : 1)
+                        .thenComparing(Submission::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+
         return list.stream().map(this::mapToDetailDtoBasic).toList();
     }
 
@@ -136,6 +142,91 @@ public class EvaluationService {
         return mapToDetailDtoFull(submission);
     }
 
+    /**
+     * Evaluates a pseudocode (or mixed) submission question-by-question and finalizes the official grade.
+     */
+    @Transactional
+    public SubmissionDetailDto evaluatePseudocodeSubmission(Long submissionId, EvaluatePseudocodeRequest request, String reviewerUsername) {
+        Submission submission = submissionRepository.findById(submissionId)
+                .orElseThrow(() -> new IllegalArgumentException("Submission not found with ID: " + submissionId));
+
+        User reviewer = userRepository.findByUsername(reviewerUsername)
+                .orElseThrow(() -> new IllegalArgumentException("Reviewer user not found: " + reviewerUsername));
+
+        ExaminationAttempt attempt = submission.getAttempt();
+        List<AttemptQuestion> attemptQuestions = attemptQuestionRepository.findByAttemptIdOrderByDisplayOrderAsc(attempt.getId());
+
+        Map<Integer, Double> scoreByOrder = new HashMap<>();
+        if (request.questionMarks() != null) {
+            for (EvaluatePseudocodeRequest.QuestionMarkInput qm : request.questionMarks()) {
+                if (qm.displayOrder() != null && qm.marksAwarded() != null) {
+                    scoreByOrder.put(qm.displayOrder(), qm.marksAwarded());
+                }
+            }
+        }
+
+        double previousScore = submission.getFinalScore() != null ? submission.getFinalScore() : 0.0;
+        double totalScore = 0.0;
+
+        for (AttemptQuestion aq : attemptQuestions) {
+            double maxMarks = aq.getQuestion().getMarks() != null ? aq.getQuestion().getMarks() : 2.0;
+            if (scoreByOrder.containsKey(aq.getDisplayOrder())) {
+                double awarded = scoreByOrder.get(aq.getDisplayOrder());
+                if (awarded < 0 || awarded > maxMarks) {
+                    throw new IllegalArgumentException("Marks for Q" + aq.getDisplayOrder() + " must be between 0 and " + maxMarks);
+                }
+                aq.setMarksAwarded(awarded);
+                aq.setCorrect(awarded >= (maxMarks * 0.5));
+            }
+            totalScore += aq.getMarksAwarded() != null ? aq.getMarksAwarded() : 0.0;
+        }
+        attemptQuestionRepository.saveAll(attemptQuestions);
+
+        double maxScore = submission.getMaxScore() != null && submission.getMaxScore() > 0 ? submission.getMaxScore() : 100.0;
+        double newPercentage = (totalScore / maxScore) * 100.0;
+        boolean passed = newPercentage >= attempt.getExamination().getPassingPercentage();
+
+        submission.setFinalScore(totalScore);
+        submission.setPercentage(newPercentage);
+        submission.setEvaluationStatus(EvaluationStatus.APPROVED);
+        submission.setReviewedBy(reviewer.getFullName() + " (" + reviewer.getUsername() + ")");
+        submission.setReviewedAt(Instant.now());
+        if (request.remarks() != null && !request.remarks().isBlank()) {
+            submission.setRemarks(request.remarks().trim());
+        } else {
+            submission.setRemarks("Evaluated and approved by " + reviewer.getFullName());
+        }
+        submissionRepository.save(submission);
+
+        attempt.setPassed(passed);
+        attempt.setMarksAwarded(totalScore);
+        attempt.setPercentage(newPercentage);
+
+        EvaluationAudit audit = new EvaluationAudit(
+                submission,
+                reviewer.getUsername(),
+                reviewer.getFullName(),
+                previousScore,
+                totalScore,
+                "Pseudocode Assessment Evaluation",
+                submission.getRemarks()
+        );
+        evaluationAuditRepository.save(audit);
+
+        if (passed) {
+            try {
+                certificateService.generateCertificateForSubmission(submission);
+            } catch (Exception e) {
+                log.error("Failed to generate certificate on pseudocode evaluation: {}", e.getMessage());
+            }
+        }
+
+        log.info("Evaluated pseudocode submission {} by {}: {} -> {}/{} ({}%)",
+                submissionId, reviewerUsername, previousScore, totalScore, maxScore, newPercentage);
+
+        return mapToDetailDtoFull(submission);
+    }
+
     @Transactional
     public Certificate issueCertificateForSubmission(Long submissionId) {
         Submission submission = submissionRepository.findById(submissionId)
@@ -155,6 +246,9 @@ public class EvaluationService {
 
     private SubmissionDetailDto mapToDetailDtoBasic(Submission s) {
         CertificateGrade grade = CertificateGrade.fromPercentage(s.getPercentage());
+        String examType = s.getAttempt().getExamination().getExamType() != null
+                ? s.getAttempt().getExamination().getExamType()
+                : "MCQ";
         return new SubmissionDetailDto(
                 s.getId(),
                 s.getAttempt().getAttemptUuid(),
@@ -162,6 +256,7 @@ public class EvaluationService {
                 s.getEmployee().getEmployeeCode(),
                 s.getEmployee().getDepartment(),
                 s.getSubject(),
+                examType,
                 s.getSetName(),
                 s.getOriginalScore(),
                 s.getFinalScore(),
@@ -190,11 +285,18 @@ public class EvaluationService {
 
         List<QuestionReviewDto> reviews = new ArrayList<>();
         for (AttemptQuestion aq : questions) {
+            String qType = aq.getQuestion().getQuestionType() != null ? aq.getQuestion().getQuestionType() : "MCQ";
             Map<String, String> opts = new LinkedHashMap<>();
-            opts.put("A", aq.getOptionAText());
-            opts.put("B", aq.getOptionBText());
-            opts.put("C", aq.getOptionCText());
-            opts.put("D", aq.getOptionDText());
+            if ("PSEUDOCODE".equalsIgnoreCase(qType)) {
+                if (aq.getOptionAText() != null && !aq.getOptionAText().isBlank()) {
+                    opts.put("starter", aq.getOptionAText());
+                }
+            } else {
+                opts.put("A", aq.getOptionAText());
+                opts.put("B", aq.getOptionBText());
+                opts.put("C", aq.getOptionCText());
+                opts.put("D", aq.getOptionDText());
+            }
 
             reviews.add(new QuestionReviewDto(
                     aq.getDisplayOrder(),
@@ -202,9 +304,11 @@ public class EvaluationService {
                     aq.getQuestion().getSubject(),
                     aq.getQuestion().getTopic(),
                     aq.getQuestion().getDifficulty().name(),
+                    qType,
                     aq.getQuestion().getQuestionText(),
                     opts,
                     aq.getSelectedOption(),
+                    aq.getTextResponse(),
                     aq.getCorrectOptionDisplay(),
                     Boolean.TRUE.equals(aq.getCorrect()),
                     aq.getMarksAwarded(),
@@ -217,11 +321,14 @@ public class EvaluationService {
             List<Question> bank = questionRepository.findBySubjectAndSetName(s.getSubject(), s.getSetName());
             int order = 1;
             for (Question q : bank) {
+                String qType = q.getQuestionType() != null ? q.getQuestionType() : "MCQ";
                 Map<String, String> opts = new LinkedHashMap<>();
-                opts.put("A", q.getOptionA());
-                opts.put("B", q.getOptionB());
-                opts.put("C", q.getOptionC());
-                opts.put("D", q.getOptionD());
+                if (!"PSEUDOCODE".equalsIgnoreCase(qType)) {
+                    opts.put("A", q.getOptionA());
+                    opts.put("B", q.getOptionB());
+                    opts.put("C", q.getOptionC());
+                    opts.put("D", q.getOptionD());
+                }
                 String corr = q.getCorrectOption();
                 reviews.add(new QuestionReviewDto(
                         order++,
@@ -229,9 +336,11 @@ public class EvaluationService {
                         q.getSubject(),
                         q.getTopic(),
                         q.getDifficulty().name(),
+                        qType,
                         q.getQuestionText(),
                         opts,
                         corr,
+                        null,
                         corr,
                         true,
                         q.getMarks() != null ? q.getMarks() : 2.0,
@@ -254,6 +363,10 @@ public class EvaluationService {
                         a.getTimestamp()
                 )).toList();
 
+        String examType = s.getAttempt().getExamination().getExamType() != null
+                ? s.getAttempt().getExamination().getExamType()
+                : "MCQ";
+
         return new SubmissionDetailDto(
                 s.getId(),
                 s.getAttempt().getAttemptUuid(),
@@ -261,6 +374,7 @@ public class EvaluationService {
                 s.getEmployee().getEmployeeCode(),
                 s.getEmployee().getDepartment(),
                 s.getSubject(),
+                examType,
                 s.getSetName(),
                 s.getOriginalScore(),
                 s.getFinalScore(),

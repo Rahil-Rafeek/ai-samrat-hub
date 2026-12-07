@@ -112,7 +112,7 @@ public class EmployeeOnboardingService {
             employee.setAssignedExamIds("ALL");
             employeeRepository.save(employee);
 
-            String activationUrl = clientBaseUrl + "/activate-account?token=" + token;
+            String activationUrl = buildActivationUrl(token);
             emailService.sendActivationEmail(email, entry.fullName(), employeeCode, activationUrl);
 
             provisionedCodes.add(employeeCode);
@@ -178,7 +178,7 @@ public class EmployeeOnboardingService {
         employee.setAssignedExamIds(req.assignedExamIds() != null ? req.assignedExamIds() : "ALL");
         employee = employeeRepository.save(employee);
 
-        String activationUrl = clientBaseUrl + "/activate-account?token=" + token;
+        String activationUrl = buildActivationUrl(token);
         emailService.sendActivationEmail(email, req.fullName(), employeeCode, activationUrl);
 
         auditLogRepository.save(new AuditLog(
@@ -264,7 +264,7 @@ public class EmployeeOnboardingService {
                         + ").",
                 null));
 
-        String activationUrl = clientBaseUrl + "/activate-account?token=" + newToken;
+        String activationUrl = buildActivationUrl(newToken);
         boolean emailSent = emailService.sendActivationEmail(
                 employee.getUser().getEmail(),
                 employee.getUser().getFullName(),
@@ -338,9 +338,20 @@ public class EmployeeOnboardingService {
         return candidateCode;
     }
 
+    private String buildActivationUrl(String token) {
+        String base = clientBaseUrl != null ? clientBaseUrl.trim() : "";
+        while (base.endsWith("/")) {
+            base = base.substring(0, base.length() - 1);
+        }
+        if (base.isEmpty() || base.equalsIgnoreCase("http:") || base.equalsIgnoreCase("https:")) {
+            base = "http://localhost";
+        }
+        return base + "/activate-account?token=" + token;
+    }
+
     private EmployeeDetailDto toDto(Employee emp) {
         String token = emp.getActivationToken();
-        String activationUrl = token != null ? clientBaseUrl + "/activate-account?token=" + token : null;
+        String activationUrl = token != null ? buildActivationUrl(token) : null;
         return new EmployeeDetailDto(
                 emp.getId(),
                 emp.getUser().getId(),

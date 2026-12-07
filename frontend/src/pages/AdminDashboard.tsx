@@ -12,6 +12,8 @@ import {
 import { apiRequest, downloadBlob } from '../services/api';
 import { RosterImportModal } from '../components/admin/RosterImportModal';
 import { AddEmployeeModal } from '../components/admin/AddEmployeeModal';
+import { PseudocodeTestModal } from '../components/admin/PseudocodeTestModal';
+import { AssignExamsModal } from '../components/admin/AssignExamsModal';
 import {
   BarChart,
   Bar,
@@ -46,7 +48,8 @@ import {
   FileSpreadsheet,
   Eye,
   Copy,
-  X
+  X,
+  Code
 } from 'lucide-react';
 import { DigitalCertificateView } from '../components/common/DigitalCertificateView';
 
@@ -85,12 +88,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
-  // Modals for Onboarding
+  // Modals for Onboarding, Pseudocode & Exam Assignment
   const [showRosterImportModal, setShowRosterImportModal] = useState<boolean>(false);
   const [showAddEmployeeModal, setShowAddEmployeeModal] = useState<boolean>(false);
+  const [showPseudocodeModal, setShowPseudocodeModal] = useState<boolean>(false);
+  const [assigningEmployee, setAssigningEmployee] = useState<EmployeeDetailDto | null>(null);
 
-  // Submissions review modal
+  // Submissions review & pseudocode evaluation modal
   const [selectedSubmission, setSelectedSubmission] = useState<SubmissionDetail | null>(null);
+  const [submissionFilter, setSubmissionFilter] = useState<'ALL' | 'PENDING_REVIEW' | 'APPROVED'>('ALL');
+  const [pseudoMarks, setPseudoMarks] = useState<Record<number, number>>({});
+  const [pseudoEvalRemarks, setPseudoEvalRemarks] = useState<string>('');
+  const [evaluatingPseudo, setEvaluatingPseudo] = useState<boolean>(false);
   const [correctionScore, setCorrectionScore] = useState<number>(0);
   const [correctionReason, setCorrectionReason] = useState<string>('');
   const [correctionRemarks, setCorrectionRemarks] = useState<string>('');
@@ -214,7 +223,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
     if (activeTab === 'questions' && questions.length === 0) {
       apiRequest<any[]>('/admin/questions').then(setQuestions).catch(console.error);
     } else if (activeTab === 'examinations' && examinations.length === 0) {
-      apiRequest<Examination[]>('/employee/examinations').then(setExaminations).catch(console.error);
+      apiRequest<Examination[]>('/admin/examinations').then(setExaminations).catch(console.error);
     } else if (activeTab === 'students') {
       apiRequest<EmployeeDetailDto[]>('/admin/employees/details').then(setEmployees).catch(console.error);
     } else if (activeTab === 'intelligence' && !intelligence) {
@@ -274,30 +283,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
     }
   };
 
-  const handleAssignExams = async (empId: number) => {
-    const examSelection = prompt('Assign technical exams to student (Enter comma-separated IDs or "ALL"):', 'ALL');
-    if (examSelection === null) return;
-    try {
-      await apiRequest(`/admin/employees/${empId}/assign-exams`, {
-        method: 'POST',
-        body: JSON.stringify({ assignedExamIds: examSelection.trim() || 'ALL' })
-      });
-      alert('Examination assignments updated successfully.');
-      refreshEmployees();
-    } catch (err: any) {
-      alert(`Assignment failed: ${err.message}`);
-    }
-  };
-
   const handleOpenReview = async (subId: number) => {
     try {
       const detail = await apiRequest<SubmissionDetail>(`/evaluator/submissions/${subId}`);
       setSelectedSubmission(detail);
+      setReviewModalTab('paper');
       setCorrectionScore(detail.finalScore);
       setCorrectionReason('');
       setCorrectionRemarks('');
+      const initialPseudoMarks: Record<number, number> = {};
+      (detail.reviews || []).forEach((r) => {
+        initialPseudoMarks[r.displayOrder] = r.marksAwarded ?? 0;
+      });
+      setPseudoMarks(initialPseudoMarks);
+      setPseudoEvalRemarks(detail.remarks || '');
     } catch (err: any) {
       alert(`Could not load submission: ${err.message}`);
+    }
+  };
+
+  const handleEvaluatePseudocode = async () => {
+    if (!selectedSubmission) return;
+    try {
+      setEvaluatingPseudo(true);
+      const questionMarks = (selectedSubmission.reviews || [])
+        .filter((r) => r.questionType === 'PSEUDOCODE')
+        .map((r) => ({
+          displayOrder: r.displayOrder,
+          marksAwarded: Number(pseudoMarks[r.displayOrder] ?? 0),
+        }));
+
+      const updated = await apiRequest<SubmissionDetail>(
+        `/evaluator/submissions/${selectedSubmission.submissionId}/evaluate-pseudocode`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            questionMarks,
+            remarks: pseudoEvalRemarks,
+          }),
+        }
+      );
+      setSelectedSubmission(updated);
+      alert('Pseudocode test evaluated and official score published successfully!');
+      fetchAllData();
+    } catch (err: any) {
+      alert(`Evaluation failed: ${err.message}`);
+    } finally {
+      setEvaluatingPseudo(false);
     }
   };
 
@@ -547,7 +579,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
           { id: 'examinations', label: `Exam Management (${examinations.length || 12})`, icon: Layers },
           { id: 'questions', label: 'Question Bank (600 MCQs)', icon: BookOpen },
           { id: 'proctoring', label: `Live Proctoring (${participants.length})`, icon: Video, activeBadge: participants.length > 0 },
-          { id: 'submissions', label: `Answer-Sheet Review (${submissions.length})`, icon: FileCheck },
+          {
+            id: 'submissions',
+            label: `Answer-Sheet Review (${submissions.length})`,
+            icon: FileCheck,
+            badge: submissions.some((s) => s.evaluationStatus === 'PENDING_REVIEW'),
+            badgeText: `${submissions.filter((s) => s.evaluationStatus === 'PENDING_REVIEW').length} PENDING`,
+          },
           { id: 'certificates', label: `Certificates (${stats?.certificatesIssued || 0})`, icon: Award },
           { id: 'analytics', label: 'Performance Analytics', icon: BarChart3 },
           { id: 'intelligence', label: 'Intelligence Centre', icon: Sparkles, badge: true, badgeText: 'AI' },
@@ -752,9 +790,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                       )}
 
                       <button
-                        onClick={() => handleAssignExams(e.id)}
+                        onClick={() => setAssigningEmployee(e)}
                         className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition"
-                        title="Assign Examination Modules"
+                        title="Assign Examination Modules & Pseudocode Tests"
                       >
                         Assign Exams
                       </button>
@@ -790,6 +828,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
             </div>
 
             <div className="flex items-center space-x-3">
+              <button
+                onClick={() => setShowPseudocodeModal(true)}
+                className="flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition shadow-xs"
+              >
+                <Code className="w-4 h-4" />
+                <span>Create Pseudocode Test</span>
+              </button>
               <button
                 onClick={handleDownloadExaminationsExcel}
                 disabled={exportingSection === 'examinations'}
@@ -878,7 +923,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                     <tr key={ex.id || ex.code} className="hover:bg-slate-50/80 transition">
                       <td className="p-4 font-mono font-bold text-slate-800">{ex.code}</td>
                       <td className="p-4">
-                        <div className="font-bold text-slate-900">{ex.title}</div>
+                        <div className="font-bold text-slate-900 flex items-center space-x-2">
+                          <span>{ex.title}</span>
+                          {ex.examType === 'PSEUDOCODE' && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-700 border border-indigo-200">
+                              PSEUDOCODE
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-slate-500">{ex.subject}</div>
                       </td>
                       <td className="p-4 text-center">
@@ -1209,9 +1261,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
         <div className="space-y-6 animate-in fade-in duration-200">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-bold text-slate-900">Submitted Answer-Sheets & Official Evaluation</h2>
+              <h2 className="text-base font-bold text-slate-900">Submitted Answer-Sheets &amp; Official Evaluation</h2>
               <p className="text-xs text-slate-500">
-                Permanent submitted records with question-by-question candidate choices, answer keys, score adjustments, and verified certificate issuance.
+                Permanent submitted records including Pseudocode tests awaiting Admin evaluation, MCQ answer keys, score adjustments, and certificates.
               </p>
             </div>
             <button
@@ -1224,45 +1276,113 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
             </button>
           </div>
 
+          {submissions.filter((s) => s.evaluationStatus === 'PENDING_REVIEW').length > 0 && (
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center space-x-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  <b>{submissions.filter((s) => s.evaluationStatus === 'PENDING_REVIEW').length} Pseudocode Submission(s)</b> completed by employees are awaiting your evaluation. Click <b>Evaluate Test</b> to grade and publish results.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSubmissionFilter('PENDING_REVIEW')}
+                className="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700 transition shrink-0"
+              >
+                Show Pending Evaluations
+              </button>
+            </div>
+          )}
+
+          {/* Filter pills */}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {[
+              { id: 'ALL', label: `All Submissions (${submissions.length})` },
+              { id: 'PENDING_REVIEW', label: `Pending Evaluation (${submissions.filter((s) => s.evaluationStatus === 'PENDING_REVIEW').length})` },
+              { id: 'APPROVED', label: `Evaluated / Approved (${submissions.filter((s) => s.evaluationStatus !== 'PENDING_REVIEW').length})` },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setSubmissionFilter(f.id as any)}
+                className={`px-3 py-1.5 rounded-xl font-semibold transition border ${
+                  submissionFilter === f.id
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
                 <tr>
                   <th className="p-4">Submission ID</th>
                   <th className="p-4">Candidate</th>
-                  <th className="p-4">Subject & Set</th>
+                  <th className="p-4">Subject &amp; Type</th>
                   <th className="p-4">Final Score</th>
-                  <th className="p-4">Result</th>
+                  <th className="p-4">Result / Status</th>
                   <th className="p-4">Integrity</th>
                   <th className="p-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {submissions.map((sub) => (
-                  <tr key={sub.submissionId} className="hover:bg-slate-50/80 transition">
+                {submissions
+                  .filter((sub) => {
+                    if (submissionFilter === 'PENDING_REVIEW') return sub.evaluationStatus === 'PENDING_REVIEW';
+                    if (submissionFilter === 'APPROVED') return sub.evaluationStatus !== 'PENDING_REVIEW';
+                    return true;
+                  })
+                  .map((sub) => {
+                    const isPending = sub.evaluationStatus === 'PENDING_REVIEW';
+                    const isPseudo = sub.examType === 'PSEUDOCODE';
+                    return (
+                  <tr key={sub.submissionId} className={`hover:bg-slate-50/80 transition ${isPending ? 'bg-amber-50/30' : ''}`}>
                     <td className="p-4 font-mono font-bold text-blue-700">#{sub.submissionId}</td>
                     <td className="p-4">
                       <div className="font-semibold text-slate-900">{sub.employeeName}</div>
                       <div className="text-[11px] text-slate-500">{sub.employeeCode} • {sub.department}</div>
                     </td>
                     <td className="p-4">
-                      <span className="font-medium text-slate-800">{sub.subject}</span>
-                      <span className="ml-1 text-[11px] text-slate-500">(Set {sub.setName})</span>
+                      <div className="flex items-center space-x-1.5">
+                        <span className="font-medium text-slate-800">{sub.subject}</span>
+                        {isPseudo && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold">
+                            PSEUDOCODE
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-slate-500">Set {sub.setName}</span>
                     </td>
                     <td className="p-4 font-bold text-slate-900 text-sm">
-                      {sub.finalScore} / {sub.maxScore}
-                      {sub.audits?.length > 0 && (
-                        <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-amber-50 text-amber-700 font-bold border border-amber-200">
-                          Revised
-                        </span>
+                      {isPending ? (
+                        <span className="text-xs font-semibold text-amber-700">Awaiting Grading ({sub.maxScore} Max)</span>
+                      ) : (
+                        <>
+                          {sub.finalScore} / {sub.maxScore}
+                          {sub.audits?.length > 0 && (
+                            <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-amber-50 text-amber-700 font-bold border border-amber-200">
+                              Revised
+                            </span>
+                          )}
+                        </>
                       )}
                     </td>
                     <td className="p-4">
-                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                        sub.isPassed ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
-                      }`}>
-                        {sub.isPassed ? 'PASSED' : 'FAILED'} ({sub.percentage}%)
-                      </span>
+                      {isPending ? (
+                        <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                          PENDING EVALUATION
+                        </span>
+                      ) : (
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                          sub.isPassed ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                        }`}>
+                          {sub.isPassed ? 'PASSED' : 'FAILED'} ({sub.percentage.toFixed(1)}%)
+                        </span>
+                      )}
                     </td>
                     <td className="p-4">
                       <span className="font-bold text-emerald-700">{sub.integrityScore}%</span>
@@ -1280,14 +1400,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                         </button>
                         <button
                           onClick={() => handleOpenReview(sub.submissionId)}
-                          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 transition"
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition ${
+                            isPending
+                              ? 'bg-indigo-600 text-white hover:bg-indigo-700 border-indigo-600 shadow-xs'
+                              : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border-blue-200'
+                          }`}
                         >
-                          Inspect & Verify
+                          {isPending ? 'Evaluate Test' : 'Inspect & Verify'}
                         </button>
                       </div>
                     </td>
                   </tr>
-                ))}
+                );})}
               </tbody>
             </table>
           </div>
@@ -1297,6 +1421,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       {/* TAB 6: QUESTION BANK (600 MCQS) */}
       {activeTab === 'questions' && (
         <div className="space-y-6 animate-in fade-in duration-200">
+          {/* Pseudocode Test Authoring / Upload Card */}
+          <div className="bg-indigo-50/60 border border-indigo-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center space-x-2">
+                <span className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold uppercase tracking-wider">
+                  New Module
+                </span>
+                <h2 className="text-base font-bold text-slate-900">
+                  Pseudocode Test Upload &amp; Authoring
+                </h2>
+              </div>
+              <p className="text-xs text-slate-600">
+                Create or upload pseudocode questions to the Examination Dashboard. Assigned employees write pseudocode answers, and completed tests are projected to Answer-Sheet Review for Admin grading.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPseudocodeModal(true)}
+              className="px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 transition shadow-xs flex items-center space-x-1.5 shrink-0"
+            >
+              <Code className="w-4 h-4" />
+              <span>Create / Upload Pseudocode Test</span>
+            </button>
+          </div>
+
           {/* Upload Question Paper PDF & Answer Key -> Generate 4 Random Sets */}
           <div className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-xs space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-slate-100 pb-4">
@@ -1457,13 +1606,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 onChange={(e) => setSelectedSubject(e.target.value)}
                 className="px-3 py-2 rounded-xl text-xs bg-white border border-slate-300 text-slate-800 focus:outline-none focus:border-blue-600 font-semibold"
               >
-                <option value="All">All 6 Technical Subjects</option>
-                <option value="Machine Learning">Machine Learning</option>
-                <option value="Artificial Intelligence">Artificial Intelligence</option>
-                <option value="Data Science">Data Science</option>
-                <option value="Java Programming">Java Programming</option>
-                <option value="Web Development">Web Development</option>
-                <option value="Shell Scripting">Shell Scripting</option>
+                <option value="All">All Subjects</option>
+                {Array.from(new Set(questions.map((q) => q.subject))).map((sub: string) => (
+                  <option key={sub} value={sub}>{sub}</option>
+                ))}
               </select>
 
               <button
@@ -1486,33 +1632,55 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                     <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">
                       {q.subject}
                     </span>
-                    <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">
-                      Set {q.setAssociation}
-                    </span>
+                    {q.questionType === 'PSEUDOCODE' ? (
+                      <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 font-bold">
+                        PSEUDOCODE
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold">
+                        Set {q.setName || q.setAssociation || 'A'}
+                      </span>
+                    )}
                   </div>
-                  <span className="font-bold text-slate-500">{q.difficulty} • 2.0 Marks</span>
+                  <span className="font-bold text-slate-500">{q.difficulty} • {q.marks ?? 2} Marks</span>
                 </div>
 
-                <p className="text-sm font-semibold text-slate-900">{q.questionText}</p>
+                <p className="text-sm font-semibold text-slate-900 whitespace-pre-wrap">{q.questionText}</p>
 
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className={`p-2.5 rounded-lg border ${q.correctOption === 'A' ? 'bg-emerald-50 border-emerald-300 font-bold text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
-                    <b>A.</b> {q.optionA}
+                {q.questionType === 'PSEUDOCODE' ? (
+                  <div className="space-y-2 text-[11px]">
+                    {q.optionA && (
+                      <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 font-mono text-slate-700 whitespace-pre-wrap">
+                        <strong className="block font-sans text-slate-500 mb-1">Starter Template:</strong>
+                        {q.optionA}
+                      </div>
+                    )}
+                    <div className="text-slate-600 bg-indigo-50/60 p-2.5 rounded-lg border border-indigo-200">
+                      <b className="text-indigo-800">Reference Solution / Rubric:</b> {q.explanation || 'Evaluated manually by Admin'}
+                    </div>
                   </div>
-                  <div className={`p-2.5 rounded-lg border ${q.correctOption === 'B' ? 'bg-emerald-50 border-emerald-300 font-bold text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
-                    <b>B.</b> {q.optionB}
-                  </div>
-                  <div className={`p-2.5 rounded-lg border ${q.correctOption === 'C' ? 'bg-emerald-50 border-emerald-300 font-bold text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
-                    <b>C.</b> {q.optionC}
-                  </div>
-                  <div className={`p-2.5 rounded-lg border ${q.correctOption === 'D' ? 'bg-emerald-50 border-emerald-300 font-bold text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
-                    <b>D.</b> {q.optionD}
-                  </div>
-                </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className={`p-2.5 rounded-lg border ${q.correctOption === 'A' ? 'bg-emerald-50 border-emerald-300 font-bold text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+                        <b>A.</b> {q.optionA}
+                      </div>
+                      <div className={`p-2.5 rounded-lg border ${q.correctOption === 'B' ? 'bg-emerald-50 border-emerald-300 font-bold text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+                        <b>B.</b> {q.optionB}
+                      </div>
+                      <div className={`p-2.5 rounded-lg border ${q.correctOption === 'C' ? 'bg-emerald-50 border-emerald-300 font-bold text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+                        <b>C.</b> {q.optionC}
+                      </div>
+                      <div className={`p-2.5 rounded-lg border ${q.correctOption === 'D' ? 'bg-emerald-50 border-emerald-300 font-bold text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+                        <b>D.</b> {q.optionD}
+                      </div>
+                    </div>
 
-                <div className="text-[11px] text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-                  <b className="text-emerald-700">Correct Option: {q.correctOption}</b> — {q.explanation}
-                </div>
+                    <div className="text-[11px] text-slate-600 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                      <b className="text-emerald-700">Correct Option: {q.correctOption}</b> — {q.explanation}
+                    </div>
+                  </>
+                )}
               </div>
             ))}
           </div>
@@ -2039,7 +2207,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 }`}
               >
                 <BookOpen className="w-3.5 h-3.5" />
-                <span>Question Paper & Candidate Choices ({selectedSubmission.reviews?.length || 50} MCQs)</span>
+                <span>
+                  {selectedSubmission.examType === 'PSEUDOCODE'
+                    ? `Pseudocode Responses & Grading (${selectedSubmission.reviews?.length || 0} Questions)`
+                    : `Question Paper & Candidate Choices (${selectedSubmission.reviews?.length || 50} MCQs)`}
+                </span>
               </button>
               <button
                 type="button"
@@ -2055,11 +2227,89 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
               </button>
             </div>
 
-            {/* TAB 1: QUESTION PAPER & CANDIDATE CHOICES */}
+            {/* TAB 1: QUESTION PAPER & CANDIDATE CHOICES / PSEUDOCODE EVALUATION */}
             {reviewModalTab === 'paper' && (
+              <div className="space-y-4">
               <div className="space-y-4 max-h-[50vh] overflow-y-auto pr-1">
                 {selectedSubmission.reviews && selectedSubmission.reviews.length > 0 ? (
-                  selectedSubmission.reviews.map((rev) => (
+                  selectedSubmission.reviews.map((rev) => {
+                    const isPseudoQ = rev.questionType === 'PSEUDOCODE';
+                    if (isPseudoQ) {
+                      const hasText = !!(rev.textResponse && rev.textResponse.trim());
+                      const awarded = pseudoMarks[rev.displayOrder] ?? rev.marksAwarded ?? 0;
+                      return (
+                        <div
+                          key={rev.displayOrder}
+                          className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/25 text-xs space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center space-x-2">
+                              <span className="font-bold text-white bg-indigo-600 px-2 py-0.5 rounded-md font-mono">
+                                Q{rev.displayOrder}
+                              </span>
+                              <span className="font-mono text-slate-500">{rev.questionCode}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold">
+                                PSEUDOCODE
+                              </span>
+                              <span className="text-slate-600 font-medium">{rev.topic}</span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold uppercase">
+                                {rev.difficulty}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center space-x-2">
+                              <label className="text-[11px] font-bold text-slate-700">
+                                Marks (0 - {rev.maxMarks}):
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                max={rev.maxMarks}
+                                step={0.5}
+                                value={awarded}
+                                onChange={(e) =>
+                                  setPseudoMarks((prev) => ({
+                                    ...prev,
+                                    [rev.displayOrder]: Math.max(0, Math.min(rev.maxMarks, Number(e.target.value))),
+                                  }))
+                                }
+                                className="w-20 px-2.5 py-1 rounded-lg border border-indigo-300 bg-white font-bold text-indigo-800 focus:outline-none focus:border-indigo-600"
+                              />
+                            </div>
+                          </div>
+
+                          <p className="text-slate-900 font-semibold text-xs leading-relaxed whitespace-pre-wrap">
+                            {rev.questionText}
+                          </p>
+
+                          <div className="space-y-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                              Employee&apos;s Submitted Pseudocode
+                            </span>
+                            {hasText ? (
+                              <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 font-mono text-[11px] leading-relaxed overflow-x-auto whitespace-pre-wrap border border-slate-700">
+                                {rev.textResponse}
+                              </pre>
+                            ) : (
+                              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 italic">
+                                Candidate left this pseudocode question unanswered.
+                              </div>
+                            )}
+                          </div>
+
+                          {rev.explanation && (
+                            <div className="bg-white/90 rounded-xl p-2.5 border border-slate-200 text-[11px] text-slate-700">
+                              <strong className="text-indigo-800 block text-[10px] uppercase font-bold mb-0.5">
+                                Reference Pseudocode / Grading Rubric:
+                              </strong>
+                              <pre className="font-mono whitespace-pre-wrap text-[11px]">{rev.explanation}</pre>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
                     <div
                       key={rev.displayOrder}
                       className={`p-4 rounded-2xl border text-xs space-y-3 ${
@@ -2128,7 +2378,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                                 <span>{optText}</span>
                                 {isCandidatePick && (
                                   <span className="block text-[10px] font-bold mt-0.5 uppercase tracking-wider text-blue-700">
-                                    Candidate's Selection
+                                    Candidate&apos;s Selection
                                   </span>
                                 )}
                                 {isCorrectKey && !isCandidatePick && (
@@ -2145,17 +2395,61 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                       {/* Explanation */}
                       {rev.explanation && (
                         <div className="bg-white/80 rounded-xl p-2.5 border border-slate-200 text-[11px] text-slate-600">
-                          <strong className="text-slate-800 block text-[10px] uppercase font-bold mb-0.5">Explanation & Rationale:</strong>
+                          <strong className="text-slate-800 block text-[10px] uppercase font-bold mb-0.5">Explanation &amp; Rationale:</strong>
                           <span>{rev.explanation}</span>
                         </div>
                       )}
                     </div>
-                  ))
+                  );})
                 ) : (
                   <div className="p-8 text-center text-slate-500 bg-slate-50 rounded-2xl border border-slate-200">
-                    Question paper details ready for export. Click <b>"Download Full Audit (.xlsx)"</b> to inspect in Excel.
+                    Question paper details ready for export. Click <b>&quot;Download Full Audit (.xlsx)&quot;</b> to inspect in Excel.
                   </div>
                 )}
+              </div>
+
+              {(selectedSubmission.examType === 'PSEUDOCODE' ||
+                selectedSubmission.reviews?.some((r) => r.questionType === 'PSEUDOCODE')) && (
+                <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-indigo-950 flex items-center space-x-2">
+                      <Code className="w-4 h-4 text-indigo-600" />
+                      <span>Finalize Admin Pseudocode Evaluation</span>
+                    </div>
+                    <div className="font-mono font-bold text-indigo-800">
+                      Calculated Total:{' '}
+                      {(selectedSubmission.reviews || [])
+                        .reduce(
+                          (sum, r) =>
+                            sum +
+                            (r.questionType === 'PSEUDOCODE'
+                              ? Number(pseudoMarks[r.displayOrder] ?? r.marksAwarded ?? 0)
+                              : Number(r.marksAwarded ?? 0)),
+                          0
+                        )
+                        .toFixed(1)}{' '}
+                      / {selectedSubmission.maxScore}
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={pseudoEvalRemarks}
+                    onChange={(e) => setPseudoEvalRemarks(e.target.value)}
+                    placeholder="Evaluator feedback / remarks for employee (optional)..."
+                    className="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-white text-slate-800 focus:outline-none focus:border-indigo-600"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleEvaluatePseudocode}
+                      disabled={evaluatingPseudo}
+                      className="px-5 py-2.5 rounded-xl font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 transition shadow-xs"
+                    >
+                      {evaluatingPseudo ? 'Publishing Grade...' : 'Save Evaluation & Publish Official Grade'}
+                    </button>
+                  </div>
+                </div>
+              )}
               </div>
             )}
 
@@ -2393,6 +2687,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
           onAdded={() => {
             setShowAddEmployeeModal(false);
             refreshEmployees();
+          }}
+        />
+      )}
+
+      {/* Create / Upload Pseudocode Test Modal */}
+      {showPseudocodeModal && (
+        <PseudocodeTestModal
+          onClose={() => setShowPseudocodeModal(false)}
+          onCreated={() => {
+            apiRequest<Examination[]>('/admin/examinations').then(setExaminations).catch(console.error);
+            apiRequest<any[]>('/admin/questions').then(setQuestions).catch(console.error);
+            fetchAllData();
+          }}
+        />
+      )}
+
+      {/* Visual Assign Exams Modal */}
+      {assigningEmployee && (
+        <AssignExamsModal
+          employee={assigningEmployee}
+          onClose={() => setAssigningEmployee(null)}
+          onAssigned={() => {
+            refreshEmployees();
+            setRosterNotice({
+              type: 'success',
+              text: `Updated assigned examinations for ${assigningEmployee.fullName}.`,
+            });
           }}
         />
       )}

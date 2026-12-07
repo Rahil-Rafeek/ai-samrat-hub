@@ -489,49 +489,84 @@ public class ReportingService {
                     row.createCell(8).setCellValue(aq.getOptionDText());
                     row.getCell(8).setCellStyle(wrapStyle);
 
-                    // Candidate Picked Option Letter & Text
-                    String pickedOpt = aq.getSelectedOption();
-                    row.createCell(9).setCellValue(pickedOpt != null ? pickedOpt : "UNANSWERED");
-                    row.getCell(9).setCellStyle(valBoldStyle);
+                    boolean isPseudocode = "PSEUDOCODE".equalsIgnoreCase(q.getQuestionType());
+                    if (isPseudocode) {
+                        String textResp = aq.getTextResponse();
+                        boolean hasResp = textResp != null && !textResp.isBlank();
+                        row.createCell(9).setCellValue(hasResp ? "PSEUDOCODE" : "UNANSWERED");
+                        row.getCell(9).setCellStyle(valBoldStyle);
 
-                    String pickedText;
-                    if ("A".equals(pickedOpt)) pickedText = aq.getOptionAText();
-                    else if ("B".equals(pickedOpt)) pickedText = aq.getOptionBText();
-                    else if ("C".equals(pickedOpt)) pickedText = aq.getOptionCText();
-                    else if ("D".equals(pickedOpt)) pickedText = aq.getOptionDText();
-                    else pickedText = "[Candidate skipped this question]";
-                    row.createCell(10).setCellValue(pickedText);
-                    row.getCell(10).setCellStyle(wrapStyle);
+                        row.createCell(10).setCellValue(hasResp ? textResp : "[Candidate skipped this question]");
+                        row.getCell(10).setCellStyle(wrapStyle);
 
-                    // Correct Option Letter & Text
-                    String correctOpt = aq.getCorrectOptionDisplay();
-                    row.createCell(11).setCellValue(correctOpt);
-                    row.getCell(11).setCellStyle(valBoldStyle);
+                        row.createCell(11).setCellValue("RUBRIC");
+                        row.getCell(11).setCellStyle(valBoldStyle);
 
-                    String correctText;
-                    if ("A".equals(correctOpt)) correctText = aq.getOptionAText();
-                    else if ("B".equals(correctOpt)) correctText = aq.getOptionBText();
-                    else if ("C".equals(correctOpt)) correctText = aq.getOptionCText();
-                    else if ("D".equals(correctOpt)) correctText = aq.getOptionDText();
-                    else correctText = "";
-                    row.createCell(12).setCellValue(correctText);
-                    row.getCell(12).setCellStyle(wrapStyle);
+                        row.createCell(12).setCellValue(q.getExplanation() != null && !q.getExplanation().isBlank() ? q.getExplanation() : "Manual evaluation by Admin");
+                        row.getCell(12).setCellStyle(wrapStyle);
 
-                    // Verdict & Marks
-                    Cell verdictCell = row.createCell(13);
-                    if (pickedOpt == null) {
-                        verdictCell.setCellValue("UNANSWERED");
-                        verdictCell.setCellStyle(unattemptedStyle);
-                    } else if (Boolean.TRUE.equals(aq.getCorrect())) {
-                        verdictCell.setCellValue("CORRECT");
-                        verdictCell.setCellStyle(correctStyle);
+                        Cell verdictCell = row.createCell(13);
+                        if (!hasResp) {
+                            verdictCell.setCellValue("UNANSWERED");
+                            verdictCell.setCellStyle(unattemptedStyle);
+                        } else if (s.getEvaluationStatus() == com.aisamrat.examhub.enums.EvaluationStatus.PENDING_REVIEW) {
+                            verdictCell.setCellValue("PENDING REVIEW");
+                            verdictCell.setCellStyle(unattemptedStyle);
+                        } else if (Boolean.TRUE.equals(aq.getCorrect())) {
+                            verdictCell.setCellValue("EVALUATED (PASS)");
+                            verdictCell.setCellStyle(correctStyle);
+                        } else {
+                            verdictCell.setCellValue("EVALUATED");
+                            verdictCell.setCellStyle(valBoldStyle);
+                        }
+
+                        row.createCell(14).setCellValue(aq.getMarksAwarded() != null ? aq.getMarksAwarded() : 0.0);
+                        row.getCell(14).setCellStyle(valBoldStyle);
                     } else {
-                        verdictCell.setCellValue("INCORRECT");
-                        verdictCell.setCellStyle(incorrectStyle);
-                    }
+                        // Candidate Picked Option Letter & Text
+                        String pickedOpt = aq.getSelectedOption();
+                        row.createCell(9).setCellValue(pickedOpt != null ? pickedOpt : "UNANSWERED");
+                        row.getCell(9).setCellStyle(valBoldStyle);
 
-                    row.createCell(14).setCellValue(aq.getMarksAwarded() != null ? aq.getMarksAwarded() : 0.0);
-                    row.getCell(14).setCellStyle(valBoldStyle);
+                        String pickedText;
+                        if ("A".equals(pickedOpt)) pickedText = aq.getOptionAText();
+                        else if ("B".equals(pickedOpt)) pickedText = aq.getOptionBText();
+                        else if ("C".equals(pickedOpt)) pickedText = aq.getOptionCText();
+                        else if ("D".equals(pickedOpt)) pickedText = aq.getOptionDText();
+                        else pickedText = "[Candidate skipped this question]";
+                        row.createCell(10).setCellValue(pickedText);
+                        row.getCell(10).setCellStyle(wrapStyle);
+
+                        // Correct Option Letter & Text
+                        String correctOpt = aq.getCorrectOptionDisplay();
+                        row.createCell(11).setCellValue(correctOpt);
+                        row.getCell(11).setCellStyle(valBoldStyle);
+
+                        String correctText;
+                        if ("A".equals(correctOpt)) correctText = aq.getOptionAText();
+                        else if ("B".equals(correctOpt)) correctText = aq.getOptionBText();
+                        else if ("C".equals(correctOpt)) correctText = aq.getOptionCText();
+                        else if ("D".equals(correctOpt)) correctText = aq.getOptionDText();
+                        else correctText = "";
+                        row.createCell(12).setCellValue(correctText);
+                        row.getCell(12).setCellStyle(wrapStyle);
+
+                        // Verdict & Marks
+                        Cell verdictCell = row.createCell(13);
+                        if (pickedOpt == null) {
+                            verdictCell.setCellValue("UNANSWERED");
+                            verdictCell.setCellStyle(unattemptedStyle);
+                        } else if (Boolean.TRUE.equals(aq.getCorrect())) {
+                            verdictCell.setCellValue("CORRECT");
+                            verdictCell.setCellStyle(correctStyle);
+                        } else {
+                            verdictCell.setCellValue("INCORRECT");
+                            verdictCell.setCellStyle(incorrectStyle);
+                        }
+
+                        row.createCell(14).setCellValue(aq.getMarksAwarded() != null ? aq.getMarksAwarded() : 0.0);
+                        row.getCell(14).setCellStyle(valBoldStyle);
+                    }
 
                     row.createCell(15).setCellValue(q.getExplanation() != null ? q.getExplanation() : "N/A");
                     row.getCell(15).setCellStyle(wrapStyle);

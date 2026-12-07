@@ -52,6 +52,9 @@ public class ExaminationController {
         
         // If employee has specific assigned exams
         if (employee != null && employee.getAssignedExamIds() != null && !employee.getAssignedExamIds().equals("ALL")) {
+            if (employee.getAssignedExamIds().equalsIgnoreCase("NONE") || employee.getAssignedExamIds().isBlank()) {
+                return ResponseEntity.ok(List.of());
+            }
             Set<Long> allowedIds = new HashSet<>();
             for (String s : employee.getAssignedExamIds().split(",")) {
                 try { allowedIds.add(Long.parseLong(s.trim())); } catch (Exception ignored) {}

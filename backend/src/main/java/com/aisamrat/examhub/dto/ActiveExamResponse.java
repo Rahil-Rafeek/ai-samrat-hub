@@ -11,6 +11,7 @@ public record ActiveExamResponse(
         String employeeName,
         String employeeCode,
         String subject,
+        String examType,
         String setName,
         AttemptStatus status,
         Integer durationMinutes,

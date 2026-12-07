@@ -107,6 +107,10 @@ public class DataInitializerService implements CommandLineRunner {
             jdbcTemplate.execute("ALTER TABLE certificates ADD COLUMN IF NOT EXISTS signatory_title VARCHAR(150) DEFAULT 'Director & Authorised Signatory'");
             jdbcTemplate.execute("UPDATE certificates SET signatory_name = 'Deepak Ganer' WHERE signatory_name IS NULL");
             jdbcTemplate.execute("UPDATE certificates SET signatory_title = 'Director & Authorised Signatory' WHERE signatory_title IS NULL");
+            // Pseudocode test schema compatibility
+            jdbcTemplate.execute("ALTER TABLE examinations ADD COLUMN IF NOT EXISTS exam_type VARCHAR(30) DEFAULT 'MCQ'");
+            jdbcTemplate.execute("UPDATE examinations SET exam_type = 'MCQ' WHERE exam_type IS NULL");
+            jdbcTemplate.execute("ALTER TABLE attempt_questions ADD COLUMN IF NOT EXISTS text_response TEXT");
             log.info("Schema compatibility verified successfully for employees and certificates tables.");
         } catch (Exception e) {
             log.warn("Schema compatibility notice: {}", e.getMessage());

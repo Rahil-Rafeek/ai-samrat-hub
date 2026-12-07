@@ -152,34 +152,46 @@ public class ExaminationEngineService {
             aq.setQuestion(q);
             aq.setDisplayOrder(order++);
 
-            // Shuffle Options A, B, C, D independently while preserving correct mapping
-            Map<String, String> originalOptions = new LinkedHashMap<>();
-            originalOptions.put("A", q.getOptionA());
-            originalOptions.put("B", q.getOptionB());
-            originalOptions.put("C", q.getOptionC());
-            originalOptions.put("D", q.getOptionD());
+            String qType = q.getQuestionType() != null ? q.getQuestionType() : "MCQ";
+            if ("PSEUDOCODE".equalsIgnoreCase(qType)) {
+                aq.setOptionAText(q.getOptionA() != null ? q.getOptionA() : "");
+                aq.setOptionBText("");
+                aq.setOptionCText("");
+                aq.setOptionDText("");
+                aq.setCorrectOptionDisplay("-");
+                aq.setSelectedOption(null);
+                aq.setTextResponse(null);
+            } else {
+                // Shuffle Options A, B, C, D independently while preserving correct mapping
+                Map<String, String> originalOptions = new LinkedHashMap<>();
+                originalOptions.put("A", q.getOptionA());
+                originalOptions.put("B", q.getOptionB());
+                originalOptions.put("C", q.getOptionC());
+                originalOptions.put("D", q.getOptionD());
 
-            String correctText = originalOptions.get(q.getCorrectOption());
+                String correctText = originalOptions.get(q.getCorrectOption());
 
-            List<String> shuffledTexts = new ArrayList<>(originalOptions.values());
-            Collections.shuffle(shuffledTexts, secureRandom);
+                List<String> shuffledTexts = new ArrayList<>(originalOptions.values());
+                Collections.shuffle(shuffledTexts, secureRandom);
 
-            aq.setOptionAText(shuffledTexts.get(0));
-            aq.setOptionBText(shuffledTexts.get(1));
-            aq.setOptionCText(shuffledTexts.get(2));
-            aq.setOptionDText(shuffledTexts.get(3));
+                aq.setOptionAText(shuffledTexts.get(0));
+                aq.setOptionBText(shuffledTexts.get(1));
+                aq.setOptionCText(shuffledTexts.get(2));
+                aq.setOptionDText(shuffledTexts.get(3));
 
-            // Find which letter corresponds to correctText in shuffled options
-            String correctOptionDisplay = "A";
-            if (shuffledTexts.get(0).equals(correctText)) correctOptionDisplay = "A";
-            else if (shuffledTexts.get(1).equals(correctText)) correctOptionDisplay = "B";
-            else if (shuffledTexts.get(2).equals(correctText)) correctOptionDisplay = "C";
-            else if (shuffledTexts.get(3).equals(correctText)) correctOptionDisplay = "D";
+                // Find which letter corresponds to correctText in shuffled options
+                String correctOptionDisplay = "A";
+                if (shuffledTexts.get(0).equals(correctText)) correctOptionDisplay = "A";
+                else if (shuffledTexts.get(1).equals(correctText)) correctOptionDisplay = "B";
+                else if (shuffledTexts.get(2).equals(correctText)) correctOptionDisplay = "C";
+                else if (shuffledTexts.get(3).equals(correctText)) correctOptionDisplay = "D";
 
-            aq.setCorrectOptionDisplay(correctOptionDisplay);
+                aq.setCorrectOptionDisplay(correctOptionDisplay);
+                aq.setSelectedOption(null);
+                aq.setTextResponse(null);
+            }
             aq.setVisited(false);
             aq.setMarkedForReview(false);
-            aq.setSelectedOption(null);
 
             attemptQuestions.add(aq);
         }
@@ -211,19 +223,32 @@ public class ExaminationEngineService {
         AttemptQuestion aq = attemptQuestionRepository.findByAttemptIdAndDisplayOrder(attempt.getId(), request.displayOrder())
                 .orElseThrow(() -> new IllegalArgumentException("Question not found at order: " + request.displayOrder()));
 
-        if (request.selectedOption() != null) {
-            String opt = request.selectedOption().trim().toUpperCase();
-            if (opt.matches("^[A-D]$")) {
-                aq.setSelectedOption(opt);
-                aq.setAnsweredAt(Instant.now());
-            } else if (opt.isEmpty()) {
-                aq.setSelectedOption(null);
+        String qType = aq.getQuestion().getQuestionType() != null ? aq.getQuestion().getQuestionType() : "MCQ";
+        if ("PSEUDOCODE".equalsIgnoreCase(qType)) {
+            if (request.textResponse() != null) {
+                String text = request.textResponse();
+                if (text.trim().isEmpty()) {
+                    aq.setTextResponse(null);
+                } else {
+                    aq.setTextResponse(text);
+                    aq.setAnsweredAt(Instant.now());
+                }
             }
-        } else if (Boolean.TRUE.equals(request.isVisited()) && request.selectedOption() == null) {
-            // Only visited or cleared
-            if (aq.getSelectedOption() != null && request.displayOrder() != null) {
-                // If caller explicitly sent null, clear selection
-                aq.setSelectedOption(null);
+        } else {
+            if (request.selectedOption() != null) {
+                String opt = request.selectedOption().trim().toUpperCase();
+                if (opt.matches("^[A-D]$")) {
+                    aq.setSelectedOption(opt);
+                    aq.setAnsweredAt(Instant.now());
+                } else if (opt.isEmpty()) {
+                    aq.setSelectedOption(null);
+                }
+            } else if (Boolean.TRUE.equals(request.isVisited()) && request.selectedOption() == null) {
+                // Only visited or cleared
+                if (aq.getSelectedOption() != null && request.displayOrder() != null) {
+                    // If caller explicitly sent null, clear selection
+                    aq.setSelectedOption(null);
+                }
             }
         }
 
@@ -396,9 +421,18 @@ public class ExaminationEngineService {
 
         double totalScore = 0.0;
         int answered = 0;
+        boolean hasPseudocode = "PSEUDOCODE".equalsIgnoreCase(attempt.getExamination().getExamType());
 
         for (AttemptQuestion aq : questions) {
-            if (aq.getSelectedOption() != null && !aq.getSelectedOption().isBlank()) {
+            String qType = aq.getQuestion().getQuestionType() != null ? aq.getQuestion().getQuestionType() : "MCQ";
+            if ("PSEUDOCODE".equalsIgnoreCase(qType)) {
+                hasPseudocode = true;
+                if (aq.getTextResponse() != null && !aq.getTextResponse().isBlank()) {
+                    answered++;
+                }
+                aq.setCorrect(false);
+                aq.setMarksAwarded(0.0);
+            } else if (aq.getSelectedOption() != null && !aq.getSelectedOption().isBlank()) {
                 answered++;
                 boolean isCorrect = aq.getSelectedOption().equalsIgnoreCase(aq.getCorrectOptionDisplay());
                 aq.setCorrect(isCorrect);
@@ -417,8 +451,8 @@ public class ExaminationEngineService {
         attemptQuestionRepository.saveAll(questions);
 
         double maxScore = attempt.getExamination().getTotalMarks();
-        double percentage = (totalScore / maxScore) * 100.0;
-        boolean passed = percentage >= attempt.getExamination().getPassingPercentage();
+        double percentage = maxScore > 0 ? (totalScore / maxScore) * 100.0 : 0.0;
+        boolean passed = !hasPseudocode && percentage >= attempt.getExamination().getPassingPercentage();
 
         if (attempt.getStatus() == AttemptStatus.IN_PROGRESS) {
             attempt.setStatus(AttemptStatus.SUBMITTED);
@@ -441,14 +475,21 @@ public class ExaminationEngineService {
         submission.setFinalScore(totalScore);
         submission.setMaxScore(maxScore);
         submission.setPercentage(percentage);
-        submission.setEvaluationStatus(EvaluationStatus.APPROVED);
-        submission.setReviewedBy("System Automated Evaluator");
-        submission.setReviewedAt(now);
-        submission.setRemarks(remarks);
+        if (hasPseudocode) {
+            submission.setEvaluationStatus(EvaluationStatus.PENDING_REVIEW);
+            submission.setReviewedBy("Pending Admin Evaluation");
+            submission.setReviewedAt(null);
+            submission.setRemarks("Pseudocode test submitted by employee. Awaiting Admin evaluation.");
+        } else {
+            submission.setEvaluationStatus(EvaluationStatus.APPROVED);
+            submission.setReviewedBy("System Automated Evaluator");
+            submission.setReviewedAt(now);
+            submission.setRemarks(remarks);
+        }
         submission = submissionRepository.save(submission);
 
-        // Generate Certificate if passed
-        if (passed) {
+        // Generate Certificate if passed (auto-graded exams only; pseudocode issues certificate after Admin grading)
+        if (passed && !hasPseudocode) {
             try {
                 certificateService.generateCertificateForSubmission(submission);
             } catch (Exception e) {
@@ -492,7 +533,11 @@ public class ExaminationEngineService {
         List<QuestionDisplayDto> dtos = new ArrayList<>();
 
         for (AttemptQuestion aq : questions) {
-            if (aq.getSelectedOption() != null && !aq.getSelectedOption().isBlank()) {
+            String qType = aq.getQuestion().getQuestionType() != null ? aq.getQuestion().getQuestionType() : "MCQ";
+            boolean isAnswered = "PSEUDOCODE".equalsIgnoreCase(qType)
+                    ? (aq.getTextResponse() != null && !aq.getTextResponse().isBlank())
+                    : (aq.getSelectedOption() != null && !aq.getSelectedOption().isBlank());
+            if (isAnswered) {
                 answered++;
             }
             if (aq.isMarkedForReview()) {
@@ -500,10 +545,16 @@ public class ExaminationEngineService {
             }
 
             Map<String, String> opts = new LinkedHashMap<>();
-            opts.put("A", aq.getOptionAText());
-            opts.put("B", aq.getOptionBText());
-            opts.put("C", aq.getOptionCText());
-            opts.put("D", aq.getOptionDText());
+            if ("PSEUDOCODE".equalsIgnoreCase(qType)) {
+                if (aq.getOptionAText() != null && !aq.getOptionAText().isBlank()) {
+                    opts.put("starter", aq.getOptionAText());
+                }
+            } else {
+                opts.put("A", aq.getOptionAText());
+                opts.put("B", aq.getOptionBText());
+                opts.put("C", aq.getOptionCText());
+                opts.put("D", aq.getOptionDText());
+            }
 
             // STRICT SECURITY: Do NOT expose correctOption or explanation!
             dtos.add(new QuestionDisplayDto(
@@ -512,21 +563,25 @@ public class ExaminationEngineService {
                     aq.getQuestion().getSubject(),
                     aq.getQuestion().getTopic(),
                     aq.getQuestion().getDifficulty().name(),
+                    qType,
                     aq.getQuestion().getQuestionText(),
                     opts,
                     aq.getSelectedOption(),
+                    aq.getTextResponse(),
                     aq.isMarkedForReview(),
                     aq.isVisited()
             ));
         }
 
         int unanswered = attempt.getTotalQuestions() - answered;
+        String examType = attempt.getExamination().getExamType() != null ? attempt.getExamination().getExamType() : "MCQ";
 
         return new ActiveExamResponse(
                 attempt.getAttemptUuid(),
                 attempt.getEmployee().getUser().getFullName(),
                 attempt.getEmployee().getEmployeeCode(),
                 attempt.getExamination().getSubject(),
+                examType,
                 attempt.getAssignedSet(),
                 attempt.getStatus(),
                 attempt.getExamination().getDurationMinutes(),
@@ -560,11 +615,14 @@ public class ExaminationEngineService {
         int correctCount = 0;
 
         for (AttemptQuestion aq : attemptQuestions) {
+            String qType = aq.getQuestion().getQuestionType() != null ? aq.getQuestion().getQuestionType() : "MCQ";
             Map<String, String> opts = new LinkedHashMap<>();
-            opts.put("A", aq.getOptionAText());
-            opts.put("B", aq.getOptionBText());
-            opts.put("C", aq.getOptionCText());
-            opts.put("D", aq.getOptionDText());
+            if (!"PSEUDOCODE".equalsIgnoreCase(qType)) {
+                opts.put("A", aq.getOptionAText());
+                opts.put("B", aq.getOptionBText());
+                opts.put("C", aq.getOptionCText());
+                opts.put("D", aq.getOptionDText());
+            }
 
             String selectedOpt = aq.getSelectedOption();
             String selectedText = selectedOpt != null ? opts.get(selectedOpt) : null;
@@ -575,10 +633,12 @@ public class ExaminationEngineService {
 
             comparisons.add(new AnswerComparisonDto(
                     aq.getDisplayOrder(),
+                    qType,
                     aq.getQuestion().getQuestionText(),
                     opts,
                     selectedOpt,
                     selectedText,
+                    aq.getTextResponse(),
                     correctOpt,
                     correctText,
                     isCorrect,
@@ -586,9 +646,16 @@ public class ExaminationEngineService {
             ));
         }
 
+        String examType = attempt.getExamination().getExamType() != null ? attempt.getExamination().getExamType() : "MCQ";
+        String defaultMessage = submission.getEvaluationStatus() == EvaluationStatus.PENDING_REVIEW
+                ? "Pseudocode test submitted successfully and projected to Admin for manual evaluation."
+                : "Examination submitted successfully.";
+
         return new SubmitExamResponse(
                 attempt.getAttemptUuid(),
                 attempt.getStatus(),
+                submission.getEvaluationStatus(),
+                examType,
                 submission.getFinalScore(),
                 submission.getMaxScore(),
                 submission.getPercentage(),
@@ -596,7 +663,7 @@ public class ExaminationEngineService {
                 grade,
                 grade.getDisplayName(),
                 certCode,
-                attempt.getTerminationReason() != null ? attempt.getTerminationReason() : "Examination submitted successfully.",
+                attempt.getTerminationReason() != null ? attempt.getTerminationReason() : defaultMessage,
                 attempt.getTotalQuestions() != null ? attempt.getTotalQuestions() : comparisons.size(),
                 attempt.getAnsweredCount() != null ? attempt.getAnsweredCount() : 0,
                 correctCount,

@@ -13,6 +13,7 @@ public record SubmissionDetailDto(
         String employeeCode,
         String department,
         String subject,
+        String examType,
         String setName,
         Double originalScore,
         Double finalScore,

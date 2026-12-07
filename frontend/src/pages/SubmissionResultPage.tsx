@@ -44,6 +44,7 @@ export const SubmissionResultPage: React.FC<SubmissionResultPageProps> = ({
   }, [result.isPassed]);
 
   const isTerminated = result.status === 'TERMINATED_VIOLATION';
+  const isPendingReview = result.evaluationStatus === 'PENDING_REVIEW' || result.examType === 'PSEUDOCODE';
 
   const getPerformanceRating = (pct: number) => {
     if (pct >= 90) return { label: 'Outstanding', color: 'text-emerald-700', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
@@ -74,6 +75,8 @@ export const SubmissionResultPage: React.FC<SubmissionResultPageProps> = ({
               className={`w-20 h-20 rounded-3xl mx-auto flex items-center justify-center shadow-xs ${
                 isTerminated
                   ? 'bg-rose-50 text-rose-600 border border-rose-200'
+                  : isPendingReview
+                  ? 'bg-indigo-50 text-indigo-600 border border-indigo-200'
                   : result.isPassed
                   ? 'bg-emerald-50 text-emerald-600 border border-emerald-200'
                   : 'bg-amber-50 text-amber-600 border border-amber-200'
@@ -81,6 +84,8 @@ export const SubmissionResultPage: React.FC<SubmissionResultPageProps> = ({
             >
               {isTerminated ? (
                 <AlertTriangle className="w-10 h-10" />
+              ) : isPendingReview ? (
+                <CheckCircle2 className="w-10 h-10" />
               ) : result.isPassed ? (
                 <Award className="w-10 h-10" />
               ) : (
@@ -93,6 +98,8 @@ export const SubmissionResultPage: React.FC<SubmissionResultPageProps> = ({
                 className={`text-[11px] font-bold px-3 py-1 rounded-full uppercase tracking-wider border ${
                   isTerminated
                     ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : isPendingReview
+                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
                     : result.isPassed
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                     : 'bg-amber-50 text-amber-700 border-amber-200'
@@ -100,6 +107,8 @@ export const SubmissionResultPage: React.FC<SubmissionResultPageProps> = ({
               >
                 {isTerminated
                   ? 'Terminated - Malpractice Violation'
+                  : isPendingReview
+                  ? 'Submitted • Awaiting Admin Evaluation'
                   : result.isPassed
                   ? `Certified • Grade ${result.grade}`
                   : 'Assessment Completed - Passing Threshold Not Met'}
@@ -108,6 +117,8 @@ export const SubmissionResultPage: React.FC<SubmissionResultPageProps> = ({
               <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 mt-3 tracking-tight">
                 {isTerminated
                   ? 'Examination Automatically Terminated'
+                  : isPendingReview
+                  ? 'Pseudocode Test Submitted for Evaluation'
                   : result.isPassed
                   ? 'Congratulations! Assessment Passed'
                   : 'Examination Submitted'}
@@ -125,7 +136,7 @@ export const SubmissionResultPage: React.FC<SubmissionResultPageProps> = ({
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
               <span className="text-[11px] text-slate-500 font-semibold block">Total Score</span>
               <div className="text-2xl font-extrabold text-blue-700">
-                {result.score.toFixed(1)}
+                {isPendingReview ? 'Pending' : result.score.toFixed(1)}
               </div>
               <span className="text-[10px] text-slate-400">Out of {result.maxScore.toFixed(1)}</span>
             </div>
@@ -134,10 +145,14 @@ export const SubmissionResultPage: React.FC<SubmissionResultPageProps> = ({
               <span className="text-[11px] text-slate-500 font-semibold block">Percentage</span>
               <div
                 className={`text-2xl font-extrabold ${
-                  result.isPassed ? 'text-emerald-700' : 'text-slate-700'
+                  isPendingReview
+                    ? 'text-indigo-700'
+                    : result.isPassed
+                    ? 'text-emerald-700'
+                    : 'text-slate-700'
                 }`}
               >
-                {result.percentage.toFixed(1)}%
+                {isPendingReview ? 'Under Review' : `${result.percentage.toFixed(1)}%`}
               </div>
               <span className="text-[10px] text-slate-400">Passing: 60.0%</span>
             </div>
@@ -152,17 +167,36 @@ export const SubmissionResultPage: React.FC<SubmissionResultPageProps> = ({
 
             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1">
               <span className="text-[11px] text-slate-500 font-semibold block">Performance Rate</span>
-              <div className={`text-lg font-extrabold leading-tight pt-1 ${performance.color}`}>
-                {performance.label}
+              <div className={`text-lg font-extrabold leading-tight pt-1 ${isPendingReview ? 'text-indigo-700' : performance.color}`}>
+                {isPendingReview ? 'Admin Grading' : performance.label}
               </div>
               <span className="text-[10px] text-slate-400">
-                {result.isPassed ? 'Certificate Issued' : 'Below 60% • No Certificate'}
+                {isPendingReview
+                  ? 'Projected to Admin Dashboard'
+                  : result.isPassed
+                  ? 'Certificate Issued'
+                  : 'Below 60% • No Certificate'}
               </span>
             </div>
           </div>
 
+          {/* Pending Admin Evaluation Banner */}
+          {isPendingReview && (
+            <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-left flex items-center space-x-3">
+              <CheckCircle2 className="w-5 h-5 text-indigo-600 shrink-0" />
+              <div>
+                <div className="text-xs font-bold text-indigo-900">
+                  Sent to Administrator for Evaluation
+                </div>
+                <p className="text-[11px] text-indigo-800/80">
+                  Your pseudocode responses have been recorded and projected to the Admin Answer-Sheet Review panel. Once evaluated, your final score and certificate (if eligible) will be issued.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* No Certificate Notice when score < 60% */}
-          {!result.isPassed && (
+          {!isPendingReview && !result.isPassed && (
             <div className="p-4 rounded-2xl bg-rose-50/60 border border-rose-200 text-left flex items-center space-x-3">
               <XCircle className="w-5 h-5 text-rose-600 shrink-0" />
               <div>
@@ -275,34 +309,47 @@ export const SubmissionResultPage: React.FC<SubmissionResultPageProps> = ({
                       </span>
                     </div>
 
-                    <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                      <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                          Your Answer
-                        </span>
-                        <span
-                          className={`font-semibold ${
-                            item.isCorrect
-                              ? 'text-emerald-700'
-                              : item.selectedOption
-                              ? 'text-rose-700'
-                              : 'text-slate-500'
-                          }`}
-                        >
-                          {item.selectedOption
-                            ? `${item.selectedOption}) ${item.selectedOptionText || ''}`
+                    <div className="mt-3">
+                      {item.questionType === 'PSEUDOCODE' ? (
+                        <div className="p-3 rounded-xl bg-slate-900 text-slate-100 font-mono text-[11px] whitespace-pre-wrap">
+                          <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-indigo-300 block mb-1">
+                            Your Submitted Pseudocode
+                          </span>
+                          {item.textResponse && item.textResponse.trim()
+                            ? item.textResponse
                             : 'Not Answered'}
-                        </span>
-                      </div>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                          <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                              Your Answer
+                            </span>
+                            <span
+                              className={`font-semibold ${
+                                item.isCorrect
+                                  ? 'text-emerald-700'
+                                  : item.selectedOption
+                                  ? 'text-rose-700'
+                                  : 'text-slate-500'
+                              }`}
+                            >
+                              {item.selectedOption
+                                ? `${item.selectedOption}) ${item.selectedOptionText || ''}`
+                                : 'Not Answered'}
+                            </span>
+                          </div>
 
-                      <div className="p-2.5 rounded-xl bg-white border border-emerald-200/80">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 block">
-                          Admin Answer Key
-                        </span>
-                        <span className="font-semibold text-emerald-800">
-                          {item.correctOption}) {item.correctOptionText || ''}
-                        </span>
-                      </div>
+                          <div className="p-2.5 rounded-xl bg-white border border-emerald-200/80">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 block">
+                              Admin Answer Key
+                            </span>
+                            <span className="font-semibold text-emerald-800">
+                              {item.correctOption}) {item.correctOptionText || ''}
+                            </span>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}

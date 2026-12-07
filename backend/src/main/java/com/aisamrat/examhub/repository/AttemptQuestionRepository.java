@@ -14,7 +14,7 @@ public interface AttemptQuestionRepository extends JpaRepository<AttemptQuestion
     List<AttemptQuestion> findByAttemptIdOrderByDisplayOrderAsc(Long attemptId);
     Optional<AttemptQuestion> findByAttemptIdAndDisplayOrder(Long attemptId, Integer displayOrder);
 
-    @Query("SELECT COUNT(aq) FROM AttemptQuestion aq WHERE aq.attempt.id = :attemptId AND aq.selectedOption IS NOT NULL")
+    @Query("SELECT COUNT(aq) FROM AttemptQuestion aq WHERE aq.attempt.id = :attemptId AND (aq.selectedOption IS NOT NULL OR (aq.textResponse IS NOT NULL AND TRIM(aq.textResponse) <> ''))")
     long countAnsweredByAttemptId(@Param("attemptId") Long attemptId);
 
     @Query("SELECT COUNT(aq) FROM AttemptQuestion aq WHERE aq.attempt.id = :attemptId AND aq.isMarkedForReview = true")

@@ -183,7 +183,11 @@ export const ExamInstructionsPage: React.FC<ExamInstructionsPageProps> = ({
               <span>Questions</span>
             </div>
             <div className="text-lg font-bold text-slate-900">{examination.totalQuestions} Questions</div>
-            <div className="text-[10px] text-slate-500">MCQs (+2.0 / 0.0 marking)</div>
+            <div className="text-[10px] text-slate-500">
+              {examination.examType === 'PSEUDOCODE'
+                ? 'Pseudocode Written Evaluation'
+                : `MCQs (+${examination.marksPerQuestion} / 0.0 marking)`}
+            </div>
           </div>
 
           <div className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-xs space-y-1">
@@ -192,7 +196,7 @@ export const ExamInstructionsPage: React.FC<ExamInstructionsPageProps> = ({
               <span>Passing Score</span>
             </div>
             <div className="text-lg font-bold text-emerald-700">{examination.passingPercentage}%</div>
-            <div className="text-[10px] text-slate-500">Threshold: 60.0 / 100.0</div>
+            <div className="text-[10px] text-slate-500">Total Marks: {examination.totalMarks}</div>
           </div>
 
           <div className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-xs space-y-1">

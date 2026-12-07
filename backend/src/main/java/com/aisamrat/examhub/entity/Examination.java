@@ -55,6 +55,9 @@ public class Examination {
     @Column(name = "is_active", nullable = false)
     private boolean isActive = true;
 
+    @Column(name = "exam_type", length = 30)
+    private String examType = "MCQ"; // "MCQ" or "PSEUDOCODE"
+
     @Column(columnDefinition = "TEXT")
     private String instructions;
 
@@ -107,6 +110,9 @@ public class Examination {
 
     public boolean isActive() { return isActive; }
     public void setActive(boolean active) { isActive = active; }
+
+    public String getExamType() { return examType; }
+    public void setExamType(String examType) { this.examType = examType; }
 
     public String getInstructions() { return instructions; }
     public void setInstructions(String instructions) { this.instructions = instructions; }

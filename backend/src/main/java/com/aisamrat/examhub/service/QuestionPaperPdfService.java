@@ -1,5 +1,6 @@
 package com.aisamrat.examhub.service;
 
+import com.aisamrat.examhub.dto.CreatePseudocodeExamRequest;
 import com.aisamrat.examhub.entity.Examination;
 import com.aisamrat.examhub.entity.Question;
 import com.aisamrat.examhub.enums.Difficulty;
@@ -147,6 +148,7 @@ public class QuestionPaperPdfService {
                 q.setCorrectOption(pq.correctOption);
                 q.setExplanation("Official answer key: Option " + pq.correctOption);
                 q.setMarks(marks);
+                q.setQuestionType("MCQ");
                 q.setApproved(true);
                 questionRepository.save(q);
                 totalSaved++;
@@ -169,6 +171,7 @@ public class QuestionPaperPdfService {
         exam.setTabSwitchLimit(3);
         exam.setFullscreenExitLimit(3);
         exam.setActive(true);
+        exam.setExamType("MCQ");
         exam.setInstructions("Read each question carefully and select the best option. Questions are randomly assigned from Sets A, B, C, or D.");
         examinationRepository.save(exam);
 
@@ -286,6 +289,256 @@ public class QuestionPaperPdfService {
                 }
             }
         }
+        return map;
+    }
+
+    @Transactional
+    public Map<String, Object> createPseudocodeExam(CreatePseudocodeExamRequest req) {
+        if (req == null || req.questions() == null || req.questions().isEmpty()) {
+            throw new IllegalArgumentException("At least one pseudocode question is required.");
+        }
+
+        String rawTitle = (req.title() != null && !req.title().isBlank()) ? req.title().trim() : "Pseudocode Assessment";
+        String cleanSubject = (req.subject() != null && !req.subject().isBlank()) ? req.subject().trim() : rawTitle;
+
+        // Avoid mixing MCQ and Pseudocode questions under the exact same subject
+        List<Question> existingSubjectQuestions = questionRepository.findBySubject(cleanSubject);
+        boolean hasMcqCollision = existingSubjectQuestions.stream()
+                .anyMatch(q -> !"PSEUDOCODE".equalsIgnoreCase(q.getQuestionType()));
+        if (hasMcqCollision) {
+            cleanSubject = cleanSubject + " (Pseudocode)";
+        }
+
+        String batchId = String.valueOf(System.currentTimeMillis() % 100000);
+        String subjectSlug = cleanSubject.toUpperCase().replaceAll("[^A-Z0-9]+", "_");
+
+        double totalMarks = 0.0;
+        int idx = 1;
+        List<Question> savedQuestions = new ArrayList<>();
+
+        for (CreatePseudocodeExamRequest.PseudocodeQuestionInput input : req.questions()) {
+            if (input.questionText() == null || input.questionText().isBlank()) {
+                continue;
+            }
+            double qMarks = (input.marks() != null && input.marks() > 0) ? input.marks() : 10.0;
+            totalMarks += qMarks;
+
+            Question q = new Question();
+            q.setQuestionCode("PSEUDO_" + subjectSlug + "_" + batchId + "_Q" + (idx++));
+            q.setSubject(cleanSubject);
+            q.setSetName("A");
+            q.setDifficulty(input.difficulty() != null ? input.difficulty() : Difficulty.INTERMEDIATE);
+            q.setTopic((input.topic() != null && !input.topic().isBlank()) ? input.topic().trim() : "Pseudocode Logic");
+            q.setQuestionText(input.questionText().trim());
+            q.setOptionA(input.starterTemplate() != null ? input.starterTemplate() : "");
+            q.setOptionB("");
+            q.setOptionC("");
+            q.setOptionD("");
+            q.setCorrectOption("-");
+            q.setExplanation(input.referenceSolution() != null ? input.referenceSolution().trim() : "");
+            q.setMarks(qMarks);
+            q.setQuestionType("PSEUDOCODE");
+            q.setApproved(true);
+            savedQuestions.add(questionRepository.save(q));
+        }
+
+        if (savedQuestions.isEmpty()) {
+            throw new IllegalArgumentException("No valid pseudocode questions were provided.");
+        }
+
+        int duration = (req.durationMinutes() != null && req.durationMinutes() > 0) ? req.durationMinutes() : 45;
+        double passing = (req.passingPercentage() != null && req.passingPercentage() > 0) ? req.passingPercentage() : 60.0;
+        String examCode = subjectSlug + "_PSEUDO_" + batchId;
+
+        Examination exam = new Examination();
+        exam.setTitle(rawTitle);
+        exam.setCode(examCode);
+        exam.setSubject(cleanSubject);
+        exam.setSetName("A");
+        exam.setDurationMinutes(duration);
+        exam.setTotalQuestions(savedQuestions.size());
+        exam.setMarksPerQuestion(totalMarks / savedQuestions.size());
+        exam.setTotalMarks(totalMarks);
+        exam.setPassingPercentage(passing);
+        exam.setProctoringMode(req.proctoringMode() != null ? req.proctoringMode() : ProctoringMode.CALIBRATED);
+        exam.setTabSwitchLimit(3);
+        exam.setFullscreenExitLimit(3);
+        exam.setActive(true);
+        exam.setExamType("PSEUDOCODE");
+        exam.setInstructions((req.instructions() != null && !req.instructions().isBlank())
+                ? req.instructions().trim()
+                : "Write clear, step-by-step pseudocode for each problem statement. Your submission will be reviewed and graded by an Administrator.");
+        exam = examinationRepository.save(exam);
+
+        return Map.of(
+                "message", "Pseudocode test published to Examination Dashboard successfully.",
+                "examinationId", exam.getId(),
+                "examCode", exam.getCode(),
+                "title", exam.getTitle(),
+                "subject", exam.getSubject(),
+                "totalQuestions", savedQuestions.size(),
+                "totalMarks", totalMarks
+        );
+    }
+
+    public List<Map<String, Object>> parsePseudocodeQuestionsFromFile(MultipartFile file, MultipartFile answerKeyFile) throws IOException {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("Please select a .pdf, .txt, or .md question paper file.");
+        }
+        String rawText = readUploadedText(file);
+        Map<Integer, String> answerMap = new LinkedHashMap<>();
+        if (answerKeyFile != null && !answerKeyFile.isEmpty()) {
+            answerMap = parsePseudocodeAnswersByNumber(readUploadedText(answerKeyFile));
+        }
+
+        List<Map<String, Object>> extracted = new ArrayList<>();
+        String[] blocks = rawText.split("(?m)^\\s*---\\s*$");
+
+        if (blocks.length > 1) {
+            int idx = 1;
+            for (String block : blocks) {
+                String trimmed = block.trim();
+                if (!trimmed.isEmpty()) {
+                    String ref = answerMap.getOrDefault(idx, "");
+                    extracted.add(buildPseudoDraft(trimmed, "Pseudocode Logic", "INTERMEDIATE", 10.0, ref));
+                    idx++;
+                }
+            }
+            return extracted;
+        }
+
+        Pattern pseudoStart = Pattern.compile(
+                "^(?:Q(?:uestion)?\\s*\\.?\\s*|Problem\\s+)?(\\d{1,3})\\s*[.):\\-]\\s+(.+)$",
+                Pattern.CASE_INSENSITIVE
+        );
+        Pattern sectionHeader = Pattern.compile("^(?:Section\\s+\\d+.*|.*-\\s*(?:Basic|Medium|Hard)\\s+Level.*)$", Pattern.CASE_INSENSITIVE);
+        Pattern metaTag = Pattern.compile("^\\[(Topic|Difficulty|Marks)\\s*:\\s*([^\\]]+)\\]$", Pattern.CASE_INSENSITIVE);
+
+        String activeTopic = "Pseudocode Logic";
+        String activeDifficulty = "INTERMEDIATE";
+        double activeMarks = 10.0;
+
+        Integer currentNum = null;
+        String currentTopic = activeTopic;
+        String currentDifficulty = activeDifficulty;
+        double currentMarks = activeMarks;
+        StringBuilder current = new StringBuilder();
+
+        for (String rawLine : rawText.split("\\r?\\n")) {
+            String line = rawLine.trim();
+            if (line.isEmpty()) continue;
+
+            if (sectionHeader.matcher(line).matches()) {
+                String lower = line.toLowerCase();
+                if (lower.contains("basic")) {
+                    activeDifficulty = "EASY";
+                    activeMarks = 5.0;
+                } else if (lower.contains("medium")) {
+                    activeDifficulty = "INTERMEDIATE";
+                    activeMarks = 10.0;
+                } else if (lower.contains("hard")) {
+                    activeDifficulty = "HARD";
+                    activeMarks = 15.0;
+                }
+                if (lower.contains("python")) activeTopic = "Python Pseudocode";
+                else if (lower.contains("java")) activeTopic = "Java Pseudocode";
+                else if (lower.contains("ai") || lower.contains("ml")) activeTopic = "AI / ML Pseudocode";
+                continue;
+            }
+
+            Matcher metaMatcher = metaTag.matcher(line);
+            if (metaMatcher.matches() && current.length() > 0) {
+                String key = metaMatcher.group(1).toLowerCase();
+                String val = metaMatcher.group(2).trim();
+                if (key.equals("topic")) currentTopic = val;
+                else if (key.equals("difficulty")) {
+                    String d = val.toUpperCase();
+                    if (d.equals("BASIC") || d.equals("EASY")) currentDifficulty = "EASY";
+                    else if (d.equals("HARD")) currentDifficulty = "HARD";
+                    else currentDifficulty = "INTERMEDIATE";
+                } else if (key.equals("marks")) {
+                    try { currentMarks = Double.parseDouble(val); } catch (NumberFormatException ignored) {}
+                }
+                continue;
+            }
+
+            Matcher m = pseudoStart.matcher(line);
+            if (m.matches()) {
+                if (current.length() > 0 && currentNum != null) {
+                    String ref = answerMap.getOrDefault(currentNum, answerMap.getOrDefault(extracted.size() + 1, ""));
+                    extracted.add(buildPseudoDraft(current.toString().trim(), currentTopic, currentDifficulty, currentMarks, ref));
+                    current.setLength(0);
+                }
+                currentNum = Integer.parseInt(m.group(1));
+                currentTopic = activeTopic;
+                currentDifficulty = activeDifficulty;
+                currentMarks = activeMarks;
+                current.append(m.group(2).trim());
+            } else if (currentNum != null) {
+                if (current.length() > 0) current.append("\n");
+                current.append(line);
+            }
+        }
+        if (current.length() > 0 && currentNum != null) {
+            String ref = answerMap.getOrDefault(currentNum, answerMap.getOrDefault(extracted.size() + 1, ""));
+            extracted.add(buildPseudoDraft(current.toString().trim(), currentTopic, currentDifficulty, currentMarks, ref));
+        }
+
+        if (extracted.isEmpty() && !rawText.isBlank()) {
+            extracted.add(buildPseudoDraft(rawText.trim(), activeTopic, activeDifficulty, activeMarks, answerMap.getOrDefault(1, "")));
+        }
+        return extracted;
+    }
+
+    private String readUploadedText(MultipartFile file) throws IOException {
+        String filename = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
+        return filename.endsWith(".pdf")
+                ? extractPdfText(file.getBytes())
+                : new String(file.getBytes(), StandardCharsets.UTF_8);
+    }
+
+    private Map<Integer, String> parsePseudocodeAnswersByNumber(String rawText) {
+        Map<Integer, String> answers = new LinkedHashMap<>();
+        Pattern ansStart = Pattern.compile(
+                "^(?:Q(?:uestion)?\\s*\\.?\\s*|Ans(?:wer)?\\s*\\.?\\s*|Problem\\s+)?(\\d{1,3})\\s*[.):\\-]\\s*(.*)$",
+                Pattern.CASE_INSENSITIVE
+        );
+        Pattern sectionHeader = Pattern.compile("^(?:Section\\s+\\d+.*|.*-\\s*(?:Basic|Medium|Hard)\\s+Level.*|.*Answer\\s+Key.*)$", Pattern.CASE_INSENSITIVE);
+        Integer currentNum = null;
+        StringBuilder sb = new StringBuilder();
+        for (String rawLine : rawText.split("\\r?\\n")) {
+            String trimmed = rawLine.trim();
+            if (sectionHeader.matcher(trimmed).matches()) {
+                continue;
+            }
+            Matcher m = ansStart.matcher(trimmed);
+            if (m.matches()) {
+                if (currentNum != null && sb.length() > 0) {
+                    answers.put(currentNum, sb.toString().trim());
+                    sb.setLength(0);
+                }
+                currentNum = Integer.parseInt(m.group(1));
+                String rest = m.group(2).trim();
+                if (!rest.isEmpty()) sb.append(rest);
+            } else if (currentNum != null) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append(rawLine.stripTrailing());
+            }
+        }
+        if (currentNum != null && sb.length() > 0) {
+            answers.put(currentNum, sb.toString().trim());
+        }
+        return answers;
+    }
+
+    private Map<String, Object> buildPseudoDraft(String text, String topic, String difficulty, double marks, String ref) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("questionText", text);
+        map.put("topic", topic);
+        map.put("difficulty", difficulty);
+        map.put("marks", marks);
+        map.put("starterTemplate", "");
+        map.put("referenceSolution", ref != null ? ref : "");
         return map;
     }
 }

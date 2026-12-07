@@ -123,7 +123,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           <div>
             <h2 className="text-base font-bold text-slate-900">Assigned Technical Assessments</h2>
             <p className="text-xs text-slate-500">
-              50 Technical MCQs • 60 Minutes • Passing score: 60% with instant official certificate
+              Complete your assigned MCQ &amp; Pseudocode tests. Passing MCQs issue instant certificates; Pseudocode tests are graded by Admin.
             </p>
           </div>
         </div>
@@ -147,9 +147,15 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
               >
                 <div>
                   <div className="flex items-center justify-between mb-3">
-                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 uppercase tracking-wide">
-                      Set {exam.setName}
-                    </span>
+                    {exam.examType === 'PSEUDOCODE' ? (
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 uppercase tracking-wide">
+                        Pseudocode Test
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 uppercase tracking-wide">
+                        Set {exam.setName}
+                      </span>
+                    )}
                     <span className="text-xs font-semibold text-slate-500 flex items-center space-x-1">
                       <Clock className="w-3.5 h-3.5 text-slate-400" />
                       <span>{exam.durationMinutes} mins</span>
@@ -172,13 +178,17 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
                   <div className="text-[11px] text-emerald-700 font-medium flex items-center space-x-1">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>AI Proctored</span>
+                    <span>{exam.proctoringMode === 'OFF' ? 'Standard Mode' : 'AI Proctored'}</span>
                   </div>
                   <button
                     onClick={() => onStartExam(exam)}
-                    className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 shadow-xs flex items-center space-x-1.5 transition"
+                    className={`px-4 py-2 rounded-xl text-xs font-bold text-white shadow-xs flex items-center space-x-1.5 transition ${
+                      exam.examType === 'PSEUDOCODE'
+                        ? 'bg-indigo-600 hover:bg-indigo-700'
+                        : 'bg-blue-600 hover:bg-blue-700'
+                    }`}
                   >
-                    <span>Start Exam</span>
+                    <span>{exam.examType === 'PSEUDOCODE' ? 'Start Pseudocode Test' : 'Start Exam'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>

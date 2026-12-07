@@ -147,6 +147,35 @@ public class AdminController {
         }
     }
 
+    @GetMapping("/examinations")
+    public ResponseEntity<List<Examination>> getActiveExaminations() {
+        return ResponseEntity.ok(examinationRepository.findByIsActiveTrue());
+    }
+
+    @PostMapping("/examinations/pseudocode")
+    public ResponseEntity<?> createPseudocodeExam(@RequestBody com.aisamrat.examhub.dto.CreatePseudocodeExamRequest request) {
+        try {
+            return ResponseEntity.ok(questionPaperPdfService.createPseudocodeExam(request));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("message", "Failed to create pseudocode exam: " + e.getMessage()));
+        }
+    }
+
+    @PostMapping(value = "/examinations/pseudocode/parse-file", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> parsePseudocodeFile(
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+            @RequestParam(value = "answerKeyFile", required = false) org.springframework.web.multipart.MultipartFile answerKeyFile) {
+        try {
+            return ResponseEntity.ok(questionPaperPdfService.parsePseudocodeQuestionsFromFile(file, answerKeyFile));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("message", "Failed to parse file: " + e.getMessage()));
+        }
+    }
+
     @DeleteMapping("/examinations/{id}")
     @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> deleteExamination(@PathVariable Long id) {

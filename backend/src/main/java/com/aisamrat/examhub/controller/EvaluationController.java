@@ -1,5 +1,6 @@
 package com.aisamrat.examhub.controller;
 
+import com.aisamrat.examhub.dto.EvaluatePseudocodeRequest;
 import com.aisamrat.examhub.dto.OfficialCorrectionRequest;
 import com.aisamrat.examhub.dto.SubmissionDetailDto;
 import com.aisamrat.examhub.entity.Certificate;
@@ -62,6 +63,15 @@ public class EvaluationController {
             @RequestBody OfficialCorrectionRequest request,
             Authentication authentication) {
         return ResponseEntity.ok(evaluationService.modifyMarks(id, request, authentication.getName()));
+    }
+
+    @PostMapping("/{id}/evaluate-pseudocode")
+    @PreAuthorize("hasAnyRole('EVALUATOR', 'SUPER_ADMIN')")
+    public ResponseEntity<SubmissionDetailDto> evaluatePseudocode(
+            @PathVariable Long id,
+            @RequestBody EvaluatePseudocodeRequest request,
+            Authentication authentication) {
+        return ResponseEntity.ok(evaluationService.evaluatePseudocodeSubmission(id, request, authentication.getName()));
     }
 
     /**
