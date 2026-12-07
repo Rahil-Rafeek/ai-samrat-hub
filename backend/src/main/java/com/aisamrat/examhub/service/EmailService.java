@@ -58,6 +58,10 @@ public class EmailService {
                         Your assessment portal account has been created.
                         Please click the button below to set your password and activate your account:
                       </p>
+                      <div style="margin: 16px 0; padding: 12px 16px; background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; text-align: center;">
+                        <span style="color: #64748b; font-size: 12px; display: block; margin-bottom: 4px;">Your Student / Employee Code</span>
+                        <strong style="color: #0f172a; font-size: 16px; letter-spacing: 0.5px;">%s</strong>
+                      </div>
                       <div style="margin: 24px 0; text-align: center;">
                         <a href="%s" style="background-color: #2563eb; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
                           Activate Account &amp; Set Password
@@ -67,7 +71,7 @@ public class EmailService {
                         This activation link expires in 3 hours.
                       </p>
                     </div>
-                    """.formatted(senderName, fullName, activationLink);
+                    """.formatted(senderName, fullName, studentCode, activationLink);
 
             helper.setText(htmlBody, true);
             mailSender.send(message);

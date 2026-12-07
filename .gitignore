@@ -27,9 +27,7 @@ backend/data/*.lock.db
 *.log
 
 # Environment & Confidential files
-.env
 .env.*
-!.env.example
 *.pem
 *.key
 *.crt
