@@ -79,15 +79,23 @@ public class ExaminationEngineService {
 
         Instant now = Instant.now();
 
+        // 0. Enforce single attempt per candidate per examination
+        List<ExaminationAttempt> priorAttempts = attemptRepository.findByEmployeeAndExam(employee.getId(), exam.getId());
+        boolean alreadyCompleted = priorAttempts.stream()
+                .anyMatch(a -> a.getStatus() != AttemptStatus.IN_PROGRESS);
+        if (alreadyCompleted) {
+            throw new IllegalStateException("You have already completed this examination. Only one attempt is permitted.");
+        }
+
         // 1. Check for existing active attempt
         Optional<ExaminationAttempt> existingOpt = attemptRepository.findActiveAttempt(employee.getId(), exam.getId());
         if (existingOpt.isPresent()) {
             ExaminationAttempt existing = existingOpt.get();
 
-            // If time expired, auto-submit
+            // If time expired, auto-submit and deny restart
             if (now.isAfter(existing.getExpectedEndTime())) {
                 submitExamInternal(existing, "Auto-submitted: Examination time expired.");
-                return buildActiveExamResponse(existing, now);
+                throw new IllegalStateException("Your examination time has expired and your attempt has been submitted. Only one attempt is permitted.");
             }
 
             // Update heartbeat and return existing snapshot

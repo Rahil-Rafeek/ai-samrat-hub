@@ -5,6 +5,7 @@ import com.aisamrat.examhub.entity.Employee;
 import com.aisamrat.examhub.entity.Examination;
 import com.aisamrat.examhub.entity.ExaminationAttempt;
 import com.aisamrat.examhub.entity.User;
+import com.aisamrat.examhub.enums.AttemptStatus;
 import com.aisamrat.examhub.repository.EmployeeRepository;
 import com.aisamrat.examhub.repository.ExaminationAttemptRepository;
 import com.aisamrat.examhub.repository.ExaminationRepository;
@@ -14,6 +15,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -63,6 +65,23 @@ public class ExaminationController {
                 all = all.stream().filter(e -> allowedIds.contains(e.getId())).toList();
             }
         }
+
+        // Hide exams already completed/expired by this candidate (one attempt only)
+        if (employee != null) {
+            Instant now = Instant.now();
+            List<ExaminationAttempt> employeeAttempts = attemptRepository.findByEmployeeIdOrderByCreatedAtDesc(employee.getId());
+            Set<Long> completedExamIds = new HashSet<>();
+            for (ExaminationAttempt a : employeeAttempts) {
+                boolean finished = a.getStatus() != AttemptStatus.IN_PROGRESS
+                        || (a.getExpectedEndTime() != null && now.isAfter(a.getExpectedEndTime()));
+                if (finished && a.getExamination() != null) {
+                    completedExamIds.add(a.getExamination().getId());
+                }
+            }
+            if (!completedExamIds.isEmpty()) {
+                all = all.stream().filter(e -> !completedExamIds.contains(e.getId())).toList();
+            }
+        }
         return ResponseEntity.ok(all);
     }
 
@@ -73,11 +92,15 @@ public class ExaminationController {
     }
 
     @PostMapping("/start")
-    public ResponseEntity<ActiveExamResponse> startOrResumeExam(
+    public ResponseEntity<?> startOrResumeExam(
             Authentication authentication,
             @RequestBody StartExamRequest request) {
-        Employee employee = getEmployeeFromAuth(authentication);
-        return ResponseEntity.ok(examEngine.startOrResumeExam(employee.getId(), request));
+        try {
+            Employee employee = getEmployeeFromAuth(authentication);
+            return ResponseEntity.ok(examEngine.startOrResumeExam(employee.getId(), request));
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
     }
 
     @PostMapping("/{attemptUuid}/autosave")

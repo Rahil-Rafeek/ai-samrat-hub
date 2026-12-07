@@ -28,6 +28,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const { user } = useAuth();
   const [examinations, setExaminations] = useState<Examination[]>([]);
   const [certificates, setCertificates] = useState<Certificate[]>([]);
+  const [hasCompletedAttempt, setHasCompletedAttempt] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -35,12 +36,16 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
     const fetchData = async () => {
       try {
         setLoading(true);
-        const [exams, certs] = await Promise.all([
+        const [exams, certs, history] = await Promise.all([
           apiRequest<Examination[]>('/employee/examinations'),
           apiRequest<Certificate[]>('/certificates/my').catch(() => []),
+          apiRequest<any[]>('/employee/examinations/history').catch(() => []),
         ]);
         setExaminations(exams);
         setCertificates(certs);
+        setHasCompletedAttempt(
+          Array.isArray(history) && history.some((a) => a.status && a.status !== 'IN_PROGRESS')
+        );
       } catch (err: any) {
         setError(err.message || 'Failed to load examinations');
       } finally {
@@ -134,9 +139,17 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           </div>
         ) : examinations.length === 0 ? (
           <div className="p-12 text-center text-slate-500 bg-white border border-slate-200 rounded-2xl space-y-2">
-            <CheckCircle2 className="w-8 h-8 text-slate-300 mx-auto" />
-            <p className="text-sm font-semibold">No active examinations assigned at this moment.</p>
-            <p className="text-xs text-slate-400">Your department administrator will assign your next technical assessment.</p>
+            <CheckCircle2 className={`w-8 h-8 mx-auto ${hasCompletedAttempt ? 'text-emerald-500' : 'text-slate-300'}`} />
+            <p className="text-sm font-semibold text-slate-800">
+              {hasCompletedAttempt
+                ? 'Examination Completed — Only One Attempt Permitted'
+                : 'No active examinations assigned at this moment.'}
+            </p>
+            <p className="text-xs text-slate-400">
+              {hasCompletedAttempt
+                ? 'You have already submitted your assigned assessment. Re-attempting or re-logging in with the same credentials is not permitted.'
+                : 'Your department administrator will assign your next technical assessment.'}
+            </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">

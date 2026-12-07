@@ -11,5 +11,6 @@ import java.util.List;
 public interface IntegrityEventRepository extends JpaRepository<IntegrityEvent, Long> {
     List<IntegrityEvent> findByAttemptIdOrderByTimestampAsc(Long attemptId);
     long countByAttemptIdAndEventType(Long attemptId, IntegrityEventType eventType);
+    void deleteByAttemptId(Long attemptId);
 }
 

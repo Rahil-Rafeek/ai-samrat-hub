@@ -138,5 +138,39 @@ public class EvaluationController {
             return ResponseEntity.internalServerError().body(Map.of("success", false, "message", "Failed to issue certificate: " + e.getMessage()));
         }
     }
+
+    /**
+     * Permanently delete a recorded submission and its attempt/certificate artifacts.
+     */
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAnyRole('EVALUATOR', 'SUPER_ADMIN')")
+    public ResponseEntity<?> deleteSubmission(@PathVariable Long id) {
+        try {
+            evaluationService.deleteSubmission(id);
+            return ResponseEntity.ok(Map.of(
+                    "success", true,
+                    "message", "Submission #" + id + " deleted successfully."
+            ));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(404).body(Map.of("success", false, "message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", "Failed to delete submission: " + e.getMessage()));
+        }
+    }
+
+    /**
+     * Bulk delete recorded submissions selected by admin.
+     */
+    @PostMapping("/bulk-delete")
+    @PreAuthorize("hasAnyRole('EVALUATOR', 'SUPER_ADMIN')")
+    public ResponseEntity<?> bulkDeleteSubmissions(@RequestBody Map<String, List<Long>> request) {
+        List<Long> ids = request != null ? request.get("ids") : List.of();
+        int deletedCount = evaluationService.deleteSubmissionsBulk(ids);
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "deletedCount", deletedCount,
+                "message", deletedCount + " submission(s) deleted successfully."
+        ));
+    }
 }
 

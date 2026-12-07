@@ -24,6 +24,9 @@ public class EvaluationService {
     private final UserRepository userRepository;
     private final CertificateService certificateService;
     private final QuestionRepository questionRepository;
+    private final CertificateRepository certificateRepository;
+    private final ExaminationAttemptRepository attemptRepository;
+    private final IntegrityEventRepository integrityEventRepository;
 
     public EvaluationService(
             SubmissionRepository submissionRepository,
@@ -31,13 +34,19 @@ public class EvaluationService {
             AttemptQuestionRepository attemptQuestionRepository,
             UserRepository userRepository,
             CertificateService certificateService,
-            QuestionRepository questionRepository) {
+            QuestionRepository questionRepository,
+            CertificateRepository certificateRepository,
+            ExaminationAttemptRepository attemptRepository,
+            IntegrityEventRepository integrityEventRepository) {
         this.submissionRepository = submissionRepository;
         this.evaluationAuditRepository = evaluationAuditRepository;
         this.attemptQuestionRepository = attemptQuestionRepository;
         this.userRepository = userRepository;
         this.certificateService = certificateService;
         this.questionRepository = questionRepository;
+        this.certificateRepository = certificateRepository;
+        this.attemptRepository = attemptRepository;
+        this.integrityEventRepository = integrityEventRepository;
     }
 
     @Transactional(readOnly = true)
@@ -242,6 +251,49 @@ public class EvaluationService {
             throw new IllegalStateException("Candidate percentage (" + submission.getPercentage() + "%) is below the passing criteria for certification.");
         }
         return cert;
+    }
+
+    /**
+     * Permanently deletes a submission and its associated certificate, evaluation audits,
+     * integrity events, and examination attempt (cascading attempt questions).
+     */
+    @Transactional
+    public void deleteSubmission(Long submissionId) {
+        Submission submission = submissionRepository.findById(submissionId)
+                .orElseThrow(() -> new IllegalArgumentException("Submission not found with ID: " + submissionId));
+
+        ExaminationAttempt attempt = submission.getAttempt();
+        Long attemptId = attempt != null ? attempt.getId() : null;
+
+        certificateRepository.findBySubmissionId(submissionId).ifPresent(certificateRepository::delete);
+        if (attemptId != null) {
+            certificateRepository.findByAttemptId(attemptId).ifPresent(certificateRepository::delete);
+        }
+        certificateRepository.flush();
+
+        submissionRepository.delete(submission);
+        submissionRepository.flush();
+
+        if (attemptId != null) {
+            integrityEventRepository.deleteByAttemptId(attemptId);
+            attemptRepository.deleteById(attemptId);
+        }
+        log.info("Deleted submission #{} (attempt #{}) cleanly.", submissionId, attemptId);
+    }
+
+    @Transactional
+    public int deleteSubmissionsBulk(List<Long> submissionIds) {
+        if (submissionIds == null || submissionIds.isEmpty()) {
+            return 0;
+        }
+        int deleted = 0;
+        for (Long id : submissionIds) {
+            if (id != null && submissionRepository.existsById(id)) {
+                deleteSubmission(id);
+                deleted++;
+            }
+        }
+        return deleted;
     }
 
     private SubmissionDetailDto mapToDetailDtoBasic(Submission s) {

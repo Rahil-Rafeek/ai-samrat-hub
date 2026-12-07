@@ -39,6 +39,18 @@ export class ProctoringMediaService {
     }
   }
 
+  stopScreenShare(): void {
+    if (this.screenStream) {
+      this.screenStream.getTracks().forEach((t) => {
+        try {
+          t.enabled = false;
+          t.stop();
+        } catch {}
+      });
+      this.screenStream = null;
+    }
+  }
+
   stopAll(): void {
     if (this.webcamStream) {
       this.webcamStream.getTracks().forEach((t) => {
@@ -49,15 +61,7 @@ export class ProctoringMediaService {
       });
       this.webcamStream = null;
     }
-    if (this.screenStream) {
-      this.screenStream.getTracks().forEach((t) => {
-        try {
-          t.enabled = false;
-          t.stop();
-        } catch {}
-      });
-      this.screenStream = null;
-    }
+    this.stopScreenShare();
   }
 
   getWebcamStream(): MediaStream | null {

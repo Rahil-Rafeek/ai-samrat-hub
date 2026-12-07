@@ -12,7 +12,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Video,
-  Monitor,
   Maximize2,
   Wifi,
   ArrowRight,
@@ -39,7 +38,6 @@ export const ExamInstructionsPage: React.FC<ExamInstructionsPageProps> = ({
 
   // Diagnostic states
   const [webcamTested, setWebcamTested] = useState<boolean | null>(null);
-  const [screenTested, setScreenTested] = useState<boolean | null>(null);
   const [fullscreenTested, setFullscreenTested] = useState<boolean | null>(null);
   const [networkPing, setNetworkPing] = useState<number | null>(null);
 
@@ -69,17 +67,6 @@ export const ExamInstructionsPage: React.FC<ExamInstructionsPageProps> = ({
     }
   };
 
-  const handleTestScreen = async () => {
-    try {
-      setErrorMsg(null);
-      await proctoringMedia.requestScreenShare();
-      setScreenTested(true);
-    } catch (err: any) {
-      setScreenTested(false);
-      setErrorMsg(err.message || 'Screen sharing cancelled. Please select entire screen when prompted.');
-    }
-  };
-
   const handleToggleFullscreen = async () => {
     try {
       if (!document.fullscreenElement) {
@@ -104,6 +91,9 @@ export const ExamInstructionsPage: React.FC<ExamInstructionsPageProps> = ({
     setErrorMsg(null);
 
     try {
+      // Ensure no active screen-sharing session shows the browser Stop Sharing / Hide popup
+      proctoringMedia.stopScreenShare();
+
       // Request camera if not already active, but don't block exam launch if unavailable/timed out
       if (!proctoringMedia.getWebcamStream()) {
         try {
@@ -269,7 +259,7 @@ export const ExamInstructionsPage: React.FC<ExamInstructionsPageProps> = ({
             <span className="text-[11px] text-slate-400">All checks must be verified</span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             {/* Webcam */}
             <div className="p-4 rounded-xl border border-slate-200 flex flex-col justify-between space-y-3 bg-slate-50/50">
               <div className="flex items-center justify-between">
@@ -289,28 +279,6 @@ export const ExamInstructionsPage: React.FC<ExamInstructionsPageProps> = ({
                 }`}
               >
                 {webcamTested ? 'Camera Verified' : 'Check Camera'}
-              </button>
-            </div>
-
-            {/* Screen Share */}
-            <div className="p-4 rounded-xl border border-slate-200 flex flex-col justify-between space-y-3 bg-slate-50/50">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2">
-                  <Monitor className="w-4 h-4 text-blue-600" />
-                  <span className="text-xs font-bold text-slate-800">Screen Share</span>
-                </div>
-                {screenTested && <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
-              </div>
-              <button
-                type="button"
-                onClick={handleTestScreen}
-                className={`w-full py-1.5 px-3 rounded-lg text-xs font-semibold transition ${
-                  screenTested
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-300'
-                }`}
-              >
-                {screenTested ? 'Screen Stream OK' : 'Test Screen Share'}
               </button>
             </div>
 

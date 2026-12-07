@@ -49,7 +49,8 @@ import {
   Eye,
   Copy,
   X,
-  Code
+  Code,
+  Trash2
 } from 'lucide-react';
 import { DigitalCertificateView } from '../components/common/DigitalCertificateView';
 
@@ -97,6 +98,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   // Submissions review & pseudocode evaluation modal
   const [selectedSubmission, setSelectedSubmission] = useState<SubmissionDetail | null>(null);
   const [submissionFilter, setSubmissionFilter] = useState<'ALL' | 'PENDING_REVIEW' | 'APPROVED'>('ALL');
+  const [deletingSubmissionId, setDeletingSubmissionId] = useState<number | null>(null);
+  const [selectedSubmissionIds, setSelectedSubmissionIds] = useState<number[]>([]);
+  const [bulkDeletingSubmissions, setBulkDeletingSubmissions] = useState<boolean>(false);
   const [pseudoMarks, setPseudoMarks] = useState<Record<number, number>>({});
   const [pseudoEvalRemarks, setPseudoEvalRemarks] = useState<string>('');
   const [evaluatingPseudo, setEvaluatingPseudo] = useState<boolean>(false);
@@ -385,6 +389,77 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       alert(`Master export failed: ${err.message}`);
     } finally {
       setDownloadingAll(false);
+    }
+  };
+
+  const handleDeleteSubmission = async (sub: SubmissionDetail) => {
+    if (
+      !window.confirm(
+        `Delete Submission #${sub.submissionId} for "${sub.employeeName}" (${sub.subject})?\n\nThis will permanently remove this submission record, attempt history, and any certificate generated for it.`
+      )
+    ) {
+      return;
+    }
+    try {
+      setDeletingSubmissionId(sub.submissionId);
+      await apiRequest(`/evaluator/submissions/${sub.submissionId}`, { method: 'DELETE' });
+      setSubmissions((prev) => prev.filter((item) => item.submissionId !== sub.submissionId));
+      setSelectedSubmissionIds((prev) => prev.filter((id) => id !== sub.submissionId));
+      if (selectedSubmission?.submissionId === sub.submissionId) {
+        setSelectedSubmission(null);
+      }
+      apiRequest<any[]>('/certificates/all').then(setAllCertificates).catch(() => {});
+      fetchAllData();
+    } catch (err: any) {
+      alert(`Failed to delete submission: ${err.message}`);
+    } finally {
+      setDeletingSubmissionId(null);
+    }
+  };
+
+  const handleBulkDeleteSubmissions = async () => {
+    if (selectedSubmissionIds.length === 0) return;
+    if (
+      !window.confirm(
+        `Delete ${selectedSubmissionIds.length} selected submission(s)?\n\nThis will permanently remove the selected submission records, attempt histories, and any certificates generated for them.`
+      )
+    ) {
+      return;
+    }
+    try {
+      setBulkDeletingSubmissions(true);
+      await apiRequest('/evaluator/submissions/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids: selectedSubmissionIds }),
+      });
+      const removedSet = new Set(selectedSubmissionIds);
+      setSubmissions((prev) => prev.filter((item) => !removedSet.has(item.submissionId)));
+      if (selectedSubmission && removedSet.has(selectedSubmission.submissionId)) {
+        setSelectedSubmission(null);
+      }
+      setSelectedSubmissionIds([]);
+      apiRequest<any[]>('/certificates/all').then(setAllCertificates).catch(() => {});
+      fetchAllData();
+    } catch (err: any) {
+      alert(`Failed to delete selected submissions: ${err.message}`);
+    } finally {
+      setBulkDeletingSubmissions(false);
+    }
+  };
+
+  const toggleSubmissionSelection = (submissionId: number) => {
+    setSelectedSubmissionIds((prev) =>
+      prev.includes(submissionId) ? prev.filter((id) => id !== submissionId) : [...prev, submissionId]
+    );
+  };
+
+  const toggleSelectAllVisibleSubmissions = (visibleIds: number[]) => {
+    if (visibleIds.length === 0) return;
+    const allSelected = visibleIds.every((id) => selectedSubmissionIds.includes(id));
+    if (allSelected) {
+      setSelectedSubmissionIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedSubmissionIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
     }
   };
 
@@ -1266,14 +1341,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 Permanent submitted records including Pseudocode tests awaiting Admin evaluation, MCQ answer keys, score adjustments, and certificates.
               </p>
             </div>
-            <button
-              onClick={handleDownloadAllSubmissionsExcel}
-              disabled={downloadingAll || submissions.length === 0}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 shadow-xs transition flex items-center space-x-2 shrink-0 disabled:opacity-50"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-              <span>{downloadingAll ? 'Exporting Master Roster...' : 'Export Master Excel (.xlsx)'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {selectedSubmissionIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleBulkDeleteSubmissions}
+                  disabled={bulkDeletingSubmissions}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-xs transition flex items-center space-x-2 disabled:opacity-50"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>
+                    {bulkDeletingSubmissions
+                      ? 'Deleting Selected...'
+                      : `Delete Selected (${selectedSubmissionIds.length})`}
+                  </span>
+                </button>
+              )}
+              <button
+                onClick={handleDownloadAllSubmissionsExcel}
+                disabled={downloadingAll || submissions.length === 0}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 shadow-xs transition flex items-center space-x-2 shrink-0 disabled:opacity-50"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                <span>{downloadingAll ? 'Exporting Master Roster...' : 'Export Master Excel (.xlsx)'}</span>
+              </button>
+            </div>
           </div>
 
           {submissions.filter((s) => s.evaluationStatus === 'PENDING_REVIEW').length > 0 && (
@@ -1317,9 +1409,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+            {(() => {
+              const filteredSubmissions = submissions.filter((sub) => {
+                if (submissionFilter === 'PENDING_REVIEW') return sub.evaluationStatus === 'PENDING_REVIEW';
+                if (submissionFilter === 'APPROVED') return sub.evaluationStatus !== 'PENDING_REVIEW';
+                return true;
+              });
+              const visibleIds = filteredSubmissions.map((s) => s.submissionId);
+              const allVisibleSelected =
+                visibleIds.length > 0 && visibleIds.every((id) => selectedSubmissionIds.includes(id));
+
+              return (
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
                 <tr>
+                  <th className="p-4 w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible submissions"
+                      checked={allVisibleSelected}
+                      onChange={() => toggleSelectAllVisibleSubmissions(visibleIds)}
+                      className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    />
+                  </th>
                   <th className="p-4">Submission ID</th>
                   <th className="p-4">Candidate</th>
                   <th className="p-4">Subject &amp; Type</th>
@@ -1330,17 +1442,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {submissions
-                  .filter((sub) => {
-                    if (submissionFilter === 'PENDING_REVIEW') return sub.evaluationStatus === 'PENDING_REVIEW';
-                    if (submissionFilter === 'APPROVED') return sub.evaluationStatus !== 'PENDING_REVIEW';
-                    return true;
-                  })
-                  .map((sub) => {
+                {filteredSubmissions.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="p-8 text-center text-slate-400">
+                      No submissions found for this filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredSubmissions.map((sub) => {
                     const isPending = sub.evaluationStatus === 'PENDING_REVIEW';
                     const isPseudo = sub.examType === 'PSEUDOCODE';
+                    const isChecked = selectedSubmissionIds.includes(sub.submissionId);
                     return (
                   <tr key={sub.submissionId} className={`hover:bg-slate-50/80 transition ${isPending ? 'bg-amber-50/30' : ''}`}>
+                    <td className="p-4">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select submission ${sub.submissionId}`}
+                        checked={isChecked}
+                        onChange={() => toggleSubmissionSelection(sub.submissionId)}
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      />
+                    </td>
                     <td className="p-4 font-mono font-bold text-blue-700">#{sub.submissionId}</td>
                     <td className="p-4">
                       <div className="font-semibold text-slate-900">{sub.employeeName}</div>
@@ -1408,12 +1531,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                         >
                           {isPending ? 'Evaluate Test' : 'Inspect & Verify'}
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSubmission(sub)}
+                          disabled={deletingSubmissionId === sub.submissionId}
+                          title="Delete Submission Permanently"
+                          className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition flex items-center space-x-1 disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{deletingSubmissionId === sub.submissionId ? 'Deleting...' : 'Delete'}</span>
+                        </button>
                       </div>
                     </td>
                   </tr>
-                );})}
+                );}))}
               </tbody>
             </table>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -2140,6 +2275,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                         ? `Issued: ${certIssuedCodes[selectedSubmission.submissionId]}`
                         : 'Issue Official Certificate')}
                   </span>
+                </button>
+
+                {/* Delete Submission Button */}
+                <button
+                  type="button"
+                  onClick={() => handleDeleteSubmission(selectedSubmission)}
+                  disabled={deletingSubmissionId === selectedSubmission.submissionId}
+                  className="px-3.5 py-2 rounded-xl text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 shadow-xs transition flex items-center space-x-1.5 disabled:opacity-50"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>{deletingSubmissionId === selectedSubmission.submissionId ? 'Deleting...' : 'Delete Submission'}</span>
                 </button>
 
                 <button

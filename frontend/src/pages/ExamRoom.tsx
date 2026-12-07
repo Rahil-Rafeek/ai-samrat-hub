@@ -302,6 +302,8 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     const offCtx = offscreen.getContext('2d', { willReadFrequently: true });
 
     const startCamera = async () => {
+      // Ensure no browser screen-sharing bar (Stop sharing / Hide) is active during the exam
+      proctoringMedia.stopScreenShare();
       try {
         let stream = proctoringMedia.getWebcamStream();
         if (!stream || stream.getVideoTracks().every((t) => t.readyState === 'ended')) {

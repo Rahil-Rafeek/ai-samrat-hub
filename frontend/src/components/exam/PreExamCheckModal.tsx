@@ -3,7 +3,6 @@ import { proctoringMedia } from '../../services/proctoring';
 import {
   ShieldCheck,
   Video,
-  Monitor,
   Maximize2,
   Wifi,
   CheckCircle2,
@@ -27,7 +26,6 @@ export const PreExamCheckModal: React.FC<PreExamCheckModalProps> = ({
 }) => {
   const browserOk = typeof navigator !== 'undefined' && !!navigator.mediaDevices;
   const [webcamOk, setWebcamOk] = useState<boolean | null>(null);
-  const [screenOk, setScreenOk] = useState<boolean | null>(null);
   const [fullscreenOk, setFullscreenOk] = useState<boolean | null>(null);
   const [networkOk, setNetworkOk] = useState<boolean | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -59,17 +57,6 @@ export const PreExamCheckModal: React.FC<PreExamCheckModalProps> = ({
     }
   };
 
-  const handleTestScreen = async () => {
-    try {
-      setErrorMsg(null);
-      await proctoringMedia.requestScreenShare();
-      setScreenOk(true);
-    } catch (err: any) {
-      setScreenOk(false);
-      setErrorMsg(err.message || 'Screen sharing was cancelled or denied');
-    }
-  };
-
   const handleTestFullscreen = async () => {
     try {
       if (!document.fullscreenElement) {
@@ -89,7 +76,7 @@ export const PreExamCheckModal: React.FC<PreExamCheckModalProps> = ({
     onCancel();
   };
 
-  const allPassed = browserOk && webcamOk && screenOk && fullscreenOk && networkOk;
+  const allPassed = browserOk && webcamOk && fullscreenOk && networkOk;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
@@ -128,10 +115,10 @@ export const PreExamCheckModal: React.FC<PreExamCheckModalProps> = ({
             {/* 1. Browser & OS */}
             <div className="p-3.5 rounded-xl bg-[#0E1526] border border-[#1F2E4D] flex items-center justify-between text-sm">
               <div className="flex items-center space-x-3">
-                <Monitor className="w-4 h-4 text-slate-400" />
+                <ShieldCheck className="w-4 h-4 text-slate-400" />
                 <div>
                   <div className="font-semibold text-white">Browser & OS Compatibility</div>
-                  <div className="text-xs text-slate-400">Modern Chromium / WebRTC & ScreenCapture API supported</div>
+                  <div className="text-xs text-slate-400">Modern Chromium & WebRTC Camera API supported</div>
                 </div>
               </div>
               <CheckCircle2 className="w-5 h-5 text-emerald-400" />
@@ -169,28 +156,6 @@ export const PreExamCheckModal: React.FC<PreExamCheckModalProps> = ({
                 </div>
               </div>
             )}
-
-            {/* 3. Screen Sharing */}
-            <div className="p-3.5 rounded-xl bg-[#0E1526] border border-[#1F2E4D] flex items-center justify-between text-sm">
-              <div className="flex items-center space-x-3">
-                <Monitor className="w-4 h-4 text-slate-400" />
-                <div>
-                  <div className="font-semibold text-white">Live Screen Sharing</div>
-                  <div className="text-xs text-slate-400">Share your entire screen with proctors</div>
-                </div>
-              </div>
-              {screenOk === true ? (
-                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleTestScreen}
-                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition"
-                >
-                  Share Screen
-                </button>
-              )}
-            </div>
 
             {/* 4. Fullscreen */}
             <div className="p-3.5 rounded-xl bg-[#0E1526] border border-[#1F2E4D] flex items-center justify-between text-sm">
