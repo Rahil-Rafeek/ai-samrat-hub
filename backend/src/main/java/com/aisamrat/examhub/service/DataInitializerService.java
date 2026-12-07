@@ -1,7 +1,9 @@
 package com.aisamrat.examhub.service;
 
 import com.aisamrat.examhub.entity.*;
+import com.aisamrat.examhub.enums.AccountStatus;
 import com.aisamrat.examhub.enums.Difficulty;
+import com.aisamrat.examhub.enums.ExamEligibility;
 import com.aisamrat.examhub.enums.ProctoringMode;
 import com.aisamrat.examhub.enums.Role;
 import com.aisamrat.examhub.repository.*;
@@ -10,6 +12,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.core.env.Environment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -17,8 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.InputStream;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 @Service
 public class DataInitializerService implements CommandLineRunner {
@@ -37,6 +39,7 @@ public class DataInitializerService implements CommandLineRunner {
     private final PasswordEncoder passwordEncoder;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
+    private final Environment environment;
 
     public DataInitializerService(
             UserRepository userRepository,
@@ -50,7 +53,8 @@ public class DataInitializerService implements CommandLineRunner {
             SubmissionRepository submissionRepository,
             PasswordEncoder passwordEncoder,
             ObjectMapper objectMapper,
-            JdbcTemplate jdbcTemplate) {
+            JdbcTemplate jdbcTemplate,
+            Environment environment) {
         this.userRepository = userRepository;
         this.employeeRepository = employeeRepository;
         this.departmentRepository = departmentRepository;
@@ -63,6 +67,7 @@ public class DataInitializerService implements CommandLineRunner {
         this.passwordEncoder = passwordEncoder;
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
+        this.environment = environment;
     }
 
     @Override
@@ -81,6 +86,14 @@ public class DataInitializerService implements CommandLineRunner {
 
         // 3. Seed Subjects
         seedSubjects();
+
+        // 4. Seed Examinations, Questions, Students & Test Employees (skip H2 JUnit 'test' profile)
+        boolean isTestProfile = environment != null
+                && Arrays.asList(environment.getActiveProfiles()).contains("test");
+        if (!isTestProfile) {
+            seedExaminationsAndQuestions();
+            seedCandidatesAndTestEmployees();
+        }
 
         log.info("AI SAMRAT Assessment Hub seed data initialization complete.");
     }
@@ -162,5 +175,242 @@ public class DataInitializerService implements CommandLineRunner {
         if (!subjectRepository.existsByCode(code)) {
             subjectRepository.save(new Subject(code, name, description, icon));
         }
+    }
+
+    private void seedExaminationsAndQuestions() {
+        try {
+            ClassPathResource examResource = new ClassPathResource("seed/examinations.json");
+            if (examResource.exists()) {
+                try (InputStream is = examResource.getInputStream()) {
+                    List<Map<String, Object>> exams = objectMapper.readValue(is, new TypeReference<>() {});
+                    int createdExams = 0;
+                    for (Map<String, Object> item : exams) {
+                        String code = asString(item.get("code"));
+                        if (code == null || code.isBlank() || examinationRepository.findByCode(code).isPresent()) {
+                            continue;
+                        }
+                        Examination exam = new Examination();
+                        exam.setTitle(asString(item.get("title")));
+                        exam.setCode(code);
+                        exam.setSubject(asString(item.get("subject")));
+                        exam.setSetName(asStringOrDefault(item.get("setName"), "RANDOM"));
+                        exam.setDurationMinutes(asInt(item.get("durationMinutes"), 60));
+                        exam.setTotalQuestions(asInt(item.get("totalQuestions"), 50));
+                        exam.setMarksPerQuestion(asDouble(item.get("marksPerQuestion"), 1.0));
+                        exam.setTotalMarks(asDouble(item.get("totalMarks"), 50.0));
+                        exam.setPassingPercentage(asDouble(item.get("passingPercentage"), 60.0));
+                        String proctoring = asStringOrDefault(item.get("proctoringMode"), "CALIBRATED");
+                        exam.setProctoringMode(ProctoringMode.valueOf(proctoring));
+                        exam.setAllowReconnectionGraceSeconds(asInt(item.get("allowReconnectionGraceSeconds"), 120));
+                        exam.setTabSwitchLimit(asInt(item.get("tabSwitchLimit"), 3));
+                        exam.setFullscreenExitLimit(asInt(item.get("fullscreenExitLimit"), 3));
+                        exam.setActive(asBoolean(item.get("active"), true));
+                        exam.setExamType(asStringOrDefault(item.get("examType"), "MCQ"));
+                        exam.setInstructions(asString(item.get("instructions")));
+                        examinationRepository.save(exam);
+                        createdExams++;
+                    }
+                    if (createdExams > 0) {
+                        log.info("Seeded {} examination(s) from classpath seed/examinations.json.", createdExams);
+                    }
+                }
+            }
+
+            ClassPathResource questionResource = new ClassPathResource("seed/questions.json");
+            if (questionResource.exists()) {
+                try (InputStream is = questionResource.getInputStream()) {
+                    List<Map<String, Object>> questions = objectMapper.readValue(is, new TypeReference<>() {});
+                    Set<String> existingCodes = new HashSet<>();
+                    for (Question q : questionRepository.findAll()) {
+                        if (q.getQuestionCode() != null) {
+                            existingCodes.add(q.getQuestionCode());
+                        }
+                    }
+
+                    List<Question> toInsert = new ArrayList<>();
+                    for (Map<String, Object> item : questions) {
+                        String qCode = asString(item.get("questionCode"));
+                        if (qCode == null || qCode.isBlank() || existingCodes.contains(qCode)) {
+                            continue;
+                        }
+                        Question q = new Question();
+                        q.setQuestionCode(qCode);
+                        q.setSubject(asString(item.get("subject")));
+                        q.setSetName(asStringOrDefault(item.get("setName"), "A"));
+                        String diff = asStringOrDefault(item.get("difficulty"), "INTERMEDIATE");
+                        q.setDifficulty(Difficulty.valueOf(diff));
+                        q.setTopic(asStringOrDefault(item.get("topic"), q.getSubject()));
+                        q.setQuestionText(asString(item.get("questionText")));
+                        q.setOptionA(asStringOrDefault(item.get("optionA"), "-"));
+                        q.setOptionB(asStringOrDefault(item.get("optionB"), "-"));
+                        q.setOptionC(asStringOrDefault(item.get("optionC"), "-"));
+                        q.setOptionD(asStringOrDefault(item.get("optionD"), "-"));
+                        q.setCorrectOption(asStringOrDefault(item.get("correctOption"), "A"));
+                        q.setExplanation(asString(item.get("explanation")));
+                        q.setMarks(asDouble(item.get("marks"), 1.0));
+                        q.setApproved(asBoolean(item.get("approved"), true));
+                        q.setVersion(asInt(item.get("version"), 1));
+                        q.setQuestionType(asStringOrDefault(item.get("questionType"), "MCQ"));
+                        toInsert.add(q);
+                        existingCodes.add(qCode);
+                    }
+                    if (!toInsert.isEmpty()) {
+                        questionRepository.saveAll(toInsert);
+                        log.info("Seeded {} question(s) from classpath seed/questions.json.", toInsert.size());
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.error("Failed to seed examinations/questions from classpath: {}", e.getMessage(), e);
+        }
+    }
+
+    private void seedCandidatesAndTestEmployees() {
+        try {
+            ClassPathResource candidatesResource = new ClassPathResource("seed/candidates.json");
+            if (!candidatesResource.exists()) {
+                return;
+            }
+
+            Map<String, Long> examCodeToId = new HashMap<>();
+            for (Examination exam : examinationRepository.findAll()) {
+                if (exam.getCode() != null && exam.getId() != null) {
+                    examCodeToId.put(exam.getCode(), exam.getId());
+                }
+            }
+
+            Set<String> existingUsernames = new HashSet<>();
+            Set<String> existingEmails = new HashSet<>();
+            for (User u : userRepository.findAll()) {
+                if (u.getUsername() != null) existingUsernames.add(u.getUsername().toLowerCase());
+                if (u.getEmail() != null) existingEmails.add(u.getEmail().toLowerCase());
+            }
+
+            Set<String> existingEmpCodes = new HashSet<>();
+            Map<String, Employee> employeeByEmail = new HashMap<>();
+            for (Employee emp : employeeRepository.findAll()) {
+                if (emp.getEmployeeCode() != null) existingEmpCodes.add(emp.getEmployeeCode().toUpperCase());
+                if (emp.getUser() != null && emp.getUser().getEmail() != null) {
+                    employeeByEmail.put(emp.getUser().getEmail().toLowerCase(), emp);
+                }
+            }
+
+            try (InputStream is = candidatesResource.getInputStream()) {
+                List<Map<String, Object>> candidates = objectMapper.readValue(is, new TypeReference<>() {});
+                int createdCount = 0;
+                int updatedCount = 0;
+
+                for (Map<String, Object> item : candidates) {
+                    String username = asString(item.get("username"));
+                    String email = asString(item.get("email"));
+                    String empCode = asString(item.get("employeeCode"));
+                    if (username == null || email == null || empCode == null) {
+                        continue;
+                    }
+
+                    String resolvedAssignedIds = resolveAssignedExamIds(item.get("assignedExamCodes"), examCodeToId);
+
+                    String lowerUser = username.toLowerCase();
+                    String lowerEmail = email.toLowerCase();
+                    String upperCode = empCode.toUpperCase();
+
+                    if (existingUsernames.contains(lowerUser)
+                            || existingEmails.contains(lowerEmail)
+                            || existingEmpCodes.contains(upperCode)) {
+                        Employee existingEmp = employeeByEmail.get(lowerEmail);
+                        if (existingEmp != null && (existingEmp.getAssignedExamIds() == null
+                                || existingEmp.getAssignedExamIds().isBlank()
+                                || "NONE".equalsIgnoreCase(existingEmp.getAssignedExamIds()))) {
+                            existingEmp.setAssignedExamIds(resolvedAssignedIds);
+                            employeeRepository.save(existingEmp);
+                            updatedCount++;
+                        }
+                        continue;
+                    }
+
+                    String passwordHash = asString(item.get("passwordHash"));
+                    if (passwordHash == null || passwordHash.isBlank()) {
+                        continue;
+                    }
+
+                    User user = new User(
+                            username,
+                            passwordHash,
+                            asStringOrDefault(item.get("fullName"), email),
+                            email,
+                            Role.EMPLOYEE
+                    );
+                    user.setEnabled(asBoolean(item.get("enabled"), true));
+                    user = userRepository.save(user);
+
+                    Employee emp = new Employee(
+                            user,
+                            empCode,
+                            asStringOrDefault(item.get("department"), "General"),
+                            asStringOrDefault(item.get("designation"), "Student"),
+                            asString(item.get("phone"))
+                    );
+                    emp.setAccountStatus(AccountStatus.valueOf(asStringOrDefault(item.get("accountStatus"), "ACTIVE")));
+                    emp.setExamEligibility(ExamEligibility.valueOf(asStringOrDefault(item.get("examEligibility"), "ELIGIBLE")));
+                    emp.setJoiningDate(asString(item.get("joiningDate")));
+                    emp.setAssignedExamIds(resolvedAssignedIds);
+                    employeeRepository.save(emp);
+
+                    existingUsernames.add(lowerUser);
+                    existingEmails.add(lowerEmail);
+                    existingEmpCodes.add(upperCode);
+                    createdCount++;
+                }
+
+                if (createdCount > 0 || updatedCount > 0) {
+                    log.info("Seeded {} candidate/test-employee accounts (updated {} exam assignments) from classpath seed/candidates.json.",
+                            createdCount, updatedCount);
+                }
+            }
+        } catch (Exception e) {
+            log.error("Failed to seed candidates from classpath: {}", e.getMessage(), e);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private String resolveAssignedExamIds(Object rawCodes, Map<String, Long> examCodeToId) {
+        if (!(rawCodes instanceof List<?> list) || list.isEmpty()) {
+            return "ALL";
+        }
+        List<String> resolved = new ArrayList<>();
+        for (Object obj : list) {
+            if (obj == null) continue;
+            String code = obj.toString().trim();
+            if ("ALL".equalsIgnoreCase(code) || "NONE".equalsIgnoreCase(code)) {
+                return code.toUpperCase();
+            }
+            Long examId = examCodeToId.get(code);
+            if (examId != null) {
+                resolved.add(String.valueOf(examId));
+            }
+        }
+        return resolved.isEmpty() ? "ALL" : String.join(",", resolved);
+    }
+
+    private String asString(Object val) {
+        return val != null ? val.toString() : null;
+    }
+
+    private String asStringOrDefault(Object val, String fallback) {
+        if (val == null) return fallback;
+        String s = val.toString();
+        return s.isBlank() ? fallback : s;
+    }
+
+    private int asInt(Object val, int fallback) {
+        return val instanceof Number n ? n.intValue() : fallback;
+    }
+
+    private double asDouble(Object val, double fallback) {
+        return val instanceof Number n ? n.doubleValue() : fallback;
+    }
+
+    private boolean asBoolean(Object val, boolean fallback) {
+        return val instanceof Boolean b ? b : fallback;
     }
 }
