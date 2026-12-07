@@ -379,6 +379,22 @@ public class AdminController {
         return ResponseEntity.ok(onboardingService.assignExaminations(id, examIds, adminName));
     }
 
+    @PostMapping("/employees/{id}/reset-login")
+    public ResponseEntity<Map<String, Object>> resetEmployeeLogin(@PathVariable Long id) {
+        Employee emp = employeeRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Employee not found with ID: " + id));
+        User user = emp.getUser();
+        if (user != null) {
+            user.setHasLoggedIn(false);
+            user.setLastLoginAt(null);
+            userRepository.save(user);
+        }
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "message", "One-time login access reset successfully for " + (user != null ? user.getEmail() : emp.getEmployeeCode())
+        ));
+    }
+
     @GetMapping("/employees/details")
     public ResponseEntity<List<com.aisamrat.examhub.dto.EmployeeDetailDto>> getEmployeeDetails() {
         return ResponseEntity.ok(onboardingService.getAllEmployees());

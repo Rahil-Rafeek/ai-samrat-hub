@@ -124,6 +124,8 @@ public class DataInitializerService implements CommandLineRunner {
             jdbcTemplate.execute("ALTER TABLE examinations ADD COLUMN IF NOT EXISTS exam_type VARCHAR(30) DEFAULT 'MCQ'");
             jdbcTemplate.execute("UPDATE examinations SET exam_type = 'MCQ' WHERE exam_type IS NULL");
             jdbcTemplate.execute("ALTER TABLE attempt_questions ADD COLUMN IF NOT EXISTS text_response TEXT");
+            jdbcTemplate.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS has_logged_in BOOLEAN NOT NULL DEFAULT FALSE");
+            jdbcTemplate.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP");
             log.info("Schema compatibility verified successfully for employees and certificates tables.");
         } catch (Exception e) {
             log.warn("Schema compatibility notice: {}", e.getMessage());

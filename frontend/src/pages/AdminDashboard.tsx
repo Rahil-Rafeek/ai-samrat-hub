@@ -287,6 +287,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
     }
   };
 
+  const handleResetEmployeeLogin = async (empId: number, label: string) => {
+    if (!window.confirm(`Reset one-time login lock for "${label}" so they can sign in again once?`)) return;
+    try {
+      const res: any = await apiRequest(`/admin/employees/${empId}/reset-login`, { method: 'POST' });
+      setRosterNotice({
+        type: 'success',
+        text: res.message || `One-time login reset for ${label}.`,
+      });
+    } catch (err: any) {
+      setRosterNotice({
+        type: 'error',
+        text: `Failed to reset login: ${err.message}`,
+      });
+    }
+  };
+
   const handleOpenReview = async (subId: number) => {
     try {
       const detail = await apiRequest<SubmissionDetail>(`/evaluator/submissions/${subId}`);
@@ -863,6 +879,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                             : 'Resend Invite'}
                         </button>
                       )}
+
+                      <button
+                        onClick={() => handleResetEmployeeLogin(e.id, e.email || e.fullName)}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 transition"
+                        title="Allow this candidate to sign in one more time"
+                      >
+                        Reset Login
+                      </button>
 
                       <button
                         onClick={() => setAssigningEmployee(e)}

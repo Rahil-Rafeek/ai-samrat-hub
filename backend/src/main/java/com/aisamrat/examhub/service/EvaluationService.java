@@ -278,6 +278,13 @@ public class EvaluationService {
             integrityEventRepository.deleteByAttemptId(attemptId);
             attemptRepository.deleteById(attemptId);
         }
+        Employee emp = submission.getEmployee();
+        if (emp != null && emp.getUser() != null) {
+            User user = emp.getUser();
+            user.setHasLoggedIn(false);
+            user.setLastLoginAt(null);
+            userRepository.save(user);
+        }
         log.info("Deleted submission #{} (attempt #{}) cleanly.", submissionId, attemptId);
     }
 

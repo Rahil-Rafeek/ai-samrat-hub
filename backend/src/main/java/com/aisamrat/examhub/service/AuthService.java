@@ -46,7 +46,7 @@ public class AuthService {
         this.tokenProvider = tokenProvider;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public AuthResponse login(AuthRequest request) {
         String input = request.username() != null ? request.username().trim() : "";
         if (input.isEmpty() || request.password() == null) {
@@ -73,6 +73,10 @@ public class AuthService {
 
         Employee employee = null;
         if (user.getRole() == Role.EMPLOYEE) {
+            if (user.isHasLoggedIn()) {
+                throw new IllegalStateException(
+                        "Access denied: This login credential has already been used once. Only one login session is permitted.");
+            }
             employee = employeeRepository.findByUserId(user.getId()).orElse(null);
             if (employee != null) {
                 boolean hasSubmission = !submissionRepository.findByEmployeeIdOrderByCreatedAtDesc(employee.getId()).isEmpty();
@@ -87,6 +91,9 @@ public class AuthService {
                             "Access denied: This login credential has already been used to take the examination. Only one exam attempt is permitted.");
                 }
             }
+            user.setHasLoggedIn(true);
+            user.setLastLoginAt(Instant.now());
+            userRepository.save(user);
         }
 
         Long employeeId = employee != null ? employee.getId() : null;
