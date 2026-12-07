@@ -40,3 +40,4 @@ backend/data/*.lock.db
 *.secret
 secrets/
 credentials.json
+
