@@ -25,3 +25,18 @@ backend/data/*.db
 backend/data/*.trace.db
 backend/data/*.lock.db
 *.log
+
+# Environment & Confidential files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.secret
+secrets/
+credentials.json
