@@ -31,6 +31,11 @@ public class CodeExecutionController {
         return ResponseEntity.ok(codeExecutionService.getProblemsForUser(username, isAdmin));
     }
 
+    @GetMapping("/status")
+    public ResponseEntity<java.util.Map<String, Object>> getCodingExamStatus() {
+        return ResponseEntity.ok(java.util.Map.of("active", codeExecutionService.isCodingExamOpen()));
+    }
+
     @PostMapping("/start")
     public ResponseEntity<?> startCodingAssessment(Authentication authentication) {
         try {
