@@ -208,8 +208,8 @@ public class ReportingService {
             summarySheet.createRow(6).createCell(0).setCellValue("Total Valid Certificates Issued");
             summarySheet.getRow(6).createCell(1).setCellValue(stats.certificatesIssued());
 
-            summarySheet.autoSizeColumn(0);
-            summarySheet.autoSizeColumn(1);
+            safeAutoSizeColumn(summarySheet, 0, 32);
+            safeAutoSizeColumn(summarySheet, 1, 20);
 
             workbook.write(baos);
             return baos.toByteArray();
@@ -831,7 +831,7 @@ public class ReportingService {
             }
 
             for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
+                safeAutoSizeColumn(sheet, i, 22);
                 if (sheet.getColumnWidth(i) > 15000) {
                     sheet.setColumnWidth(i, 15000);
                 }
@@ -973,6 +973,14 @@ public class ReportingService {
 
             workbook.write(baos);
             return baos.toByteArray();
+        }
+    }
+
+    private void safeAutoSizeColumn(Sheet sheet, int colIdx, int fallbackChars) {
+        try {
+            sheet.autoSizeColumn(colIdx);
+        } catch (Throwable ignored) {
+            sheet.setColumnWidth(colIdx, fallbackChars * 256);
         }
     }
 

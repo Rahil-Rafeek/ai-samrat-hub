@@ -14,6 +14,8 @@ import { RosterImportModal } from '../components/admin/RosterImportModal';
 import { AddEmployeeModal } from '../components/admin/AddEmployeeModal';
 import { PseudocodeTestModal } from '../components/admin/PseudocodeTestModal';
 import { AssignExamsModal } from '../components/admin/AssignExamsModal';
+import { ResetCredentialsModal } from '../components/admin/ResetCredentialsModal';
+import { CodingProblemModal } from '../components/admin/CodingProblemModal';
 import {
   BarChart,
   Bar,
@@ -26,6 +28,7 @@ import {
   LayoutDashboard,
   Video,
   FileCheck,
+  ShieldAlert,
   BookOpen,
   Award,
   HardDrive,
@@ -93,11 +96,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const [showRosterImportModal, setShowRosterImportModal] = useState<boolean>(false);
   const [showAddEmployeeModal, setShowAddEmployeeModal] = useState<boolean>(false);
   const [showPseudocodeModal, setShowPseudocodeModal] = useState<boolean>(false);
+  const [showCodingModal, setShowCodingModal] = useState<boolean>(false);
+  const [customCodingProblems, setCustomCodingProblems] = useState<any[]>([]);
   const [assigningEmployee, setAssigningEmployee] = useState<EmployeeDetailDto | null>(null);
+  const [resettingEmployee, setResettingEmployee] = useState<EmployeeDetailDto | null>(null);
 
   // Submissions review & pseudocode evaluation modal
   const [selectedSubmission, setSelectedSubmission] = useState<SubmissionDetail | null>(null);
   const [submissionFilter, setSubmissionFilter] = useState<'ALL' | 'PENDING_REVIEW' | 'APPROVED'>('ALL');
+  const [submissionSearch, setSubmissionSearch] = useState<string>('');
+  const [submissionResultFilter, setSubmissionResultFilter] = useState<'ALL' | 'PASSED' | 'FAILED'>('ALL');
+  const [submissionTypeFilter, setSubmissionTypeFilter] = useState<'ALL' | 'MCQ' | 'PSEUDOCODE'>('ALL');
+  const [submissionSubjectFilter, setSubmissionSubjectFilter] = useState<string>('ALL');
+  const [submissionDeptFilter, setSubmissionDeptFilter] = useState<string>('ALL');
+  const [submissionSetFilter, setSubmissionSetFilter] = useState<string>('ALL');
+  const [submissionSortBy, setSubmissionSortBy] = useState<
+    'NEWEST' | 'SCORE_DESC' | 'SCORE_ASC' | 'INTEGRITY_ASC' | 'NAME_ASC'
+  >('NEWEST');
+  const [showCriteriaBar, setShowCriteriaBar] = useState<boolean>(false);
+  const [criteriaMetric, setCriteriaMetric] = useState<'PERCENTAGE' | 'SCORE'>('PERCENTAGE');
+  const [criteriaOp, setCriteriaOp] = useState<'>=' | '>' | '<=' | '<'>('>=');
+  const [criteriaValue, setCriteriaValue] = useState<string>('');
   const [deletingSubmissionId, setDeletingSubmissionId] = useState<number | null>(null);
   const [selectedSubmissionIds, setSelectedSubmissionIds] = useState<number[]>([]);
   const [bulkDeletingSubmissions, setBulkDeletingSubmissions] = useState<boolean>(false);
@@ -133,6 +152,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
 
   // Selected participant for feed inspection
   const [inspectedParticipant, setInspectedParticipant] = useState<LiveParticipant | null>(null);
+  const [liveSnapshot, setLiveSnapshot] = useState<any>(null);
+
+  // Audit Logs & Start/End Exam Controls
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [auditSearch, setAuditSearch] = useState<string>('');
+  const [auditViewMode, setAuditViewMode] = useState<'10MIN' | 'RAW'>('10MIN');
+  const [codingExamActive, setCodingExamActive] = useState<boolean>(true);
+  const [togglingExamId, setTogglingExamId] = useState<number | 'CODING' | null>(null);
 
   // Sync initialTab when prop changes
   useEffect(() => {
@@ -144,16 +171,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const fetchAllData = async () => {
     try {
       setRefreshing(true);
-      const [statsRes, partRes, subRes, bkRes] = await Promise.all([
+      const [statsRes, partRes, subRes, bkRes, empRes, examRes] = await Promise.all([
         apiRequest<AdminStats>('/admin/dashboard/stats'),
         apiRequest<LiveParticipant[]>('/admin/proctoring/participants').catch(() => []),
         apiRequest<SubmissionDetail[]>('/evaluator/submissions').catch(() => []),
         apiRequest<BackupRecord[]>('/admin/backups').catch(() => []),
+        apiRequest<EmployeeDetailDto[]>('/admin/employees/details').catch(() => []),
+        apiRequest<Examination[]>('/admin/examinations').catch(() => []),
       ]);
       setStats(statsRes);
       setParticipants(partRes);
       setSubmissions(subRes);
       setBackups(bkRes);
+      setEmployees(empRes);
+      setExaminations(examRes);
     } catch (err) {
       console.error('Failed to fetch admin data:', err);
     } finally {
@@ -224,20 +255,86 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
 
   // Fetch contextual tab data on demand
   useEffect(() => {
-    if (activeTab === 'questions' && questions.length === 0) {
-      apiRequest<any[]>('/admin/questions').then(setQuestions).catch(console.error);
-    } else if (activeTab === 'examinations' && examinations.length === 0) {
+    if (activeTab === 'questions') {
+      if (questions.length === 0) {
+        apiRequest<any[]>('/admin/questions').then(setQuestions).catch(console.error);
+      }
+      apiRequest<any[]>('/admin/coding-problems').then(setCustomCodingProblems).catch(() => {});
+    } else if (activeTab === 'examinations') {
       apiRequest<Examination[]>('/admin/examinations').then(setExaminations).catch(console.error);
+      apiRequest<{ active: boolean }>('/admin/coding-exam/status')
+        .then((res) => setCodingExamActive(!!res.active))
+        .catch(() => {});
     } else if (activeTab === 'students') {
       apiRequest<EmployeeDetailDto[]>('/admin/employees/details').then(setEmployees).catch(console.error);
     } else if (activeTab === 'intelligence' && !intelligence) {
       apiRequest<IntelligenceSummaryDto>('/admin/intelligence').then(setIntelligence).catch(console.error);
     } else if (activeTab === 'systemHealth') {
       apiRequest<SystemHealthDto>('/admin/system-health').then(setSystemHealth).catch(console.error);
+    } else if (activeTab === 'auditLogs') {
+      apiRequest<any[]>('/admin/audit-logs').then(setAuditLogs).catch(console.error);
     } else if (activeTab === 'certificates') {
       apiRequest<any[]>('/certificates/all').then(setAllCertificates).catch(console.error);
     }
   }, [activeTab]);
+
+  // Poll active participants in Live Proctoring tab
+  useEffect(() => {
+    if (activeTab !== 'proctoring') return;
+    const poll = window.setInterval(() => {
+      apiRequest<LiveParticipant[]>('/admin/proctoring/participants')
+        .then(setParticipants)
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(poll);
+  }, [activeTab]);
+
+  // Poll live candidate camera snapshot when Admin clicks on a candidate
+  useEffect(() => {
+    if (!inspectedParticipant) {
+      setLiveSnapshot(null);
+      return;
+    }
+    const fetchSnap = () => {
+      apiRequest<any>(`/admin/proctoring/snapshot/${inspectedParticipant.attemptUuid}`)
+        .then(setLiveSnapshot)
+        .catch(() => {});
+    };
+    fetchSnap();
+    const timer = window.setInterval(fetchSnap, 2000);
+    return () => clearInterval(timer);
+  }, [inspectedParticipant]);
+
+  const handleToggleExamActive = async (exam: any) => {
+    const nextActive = exam.active === false;
+    setTogglingExamId(exam.id);
+    try {
+      await apiRequest(`/admin/examinations/${exam.id}/${nextActive ? 'start' : 'end'}`, {
+        method: 'POST',
+      });
+      const updated = await apiRequest<Examination[]>('/admin/examinations');
+      setExaminations(updated);
+    } catch (err: any) {
+      alert(`Failed to update exam state: ${err.message}`);
+    } finally {
+      setTogglingExamId(null);
+    }
+  };
+
+  const handleToggleCodingExam = async () => {
+    setTogglingExamId('CODING');
+    try {
+      const res = await apiRequest<{ active: boolean }>('/admin/coding-exam/toggle', {
+        method: 'POST',
+        body: JSON.stringify({ active: !codingExamActive }),
+      });
+      setCodingExamActive(!!res.active);
+    } catch (err: any) {
+      alert(`Failed to toggle Coding Assessment: ${err.message}`);
+    } finally {
+      setTogglingExamId(null);
+    }
+  };
 
   const refreshEmployees = () => {
     apiRequest<EmployeeDetailDto[]>('/admin/employees/details').then(setEmployees).catch(console.error);
@@ -284,22 +381,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       refreshEmployees();
     } catch (err: any) {
       alert(`Failed to update status: ${err.message}`);
-    }
-  };
-
-  const handleResetEmployeeLogin = async (empId: number, label: string) => {
-    if (!window.confirm(`Reset one-time login lock for "${label}" so they can sign in again once?`)) return;
-    try {
-      const res: any = await apiRequest(`/admin/employees/${empId}/reset-login`, { method: 'POST' });
-      setRosterNotice({
-        type: 'success',
-        text: res.message || `One-time login reset for ${label}.`,
-      });
-    } catch (err: any) {
-      setRosterNotice({
-        type: 'error',
-        text: `Failed to reset login: ${err.message}`,
-      });
     }
   };
 
@@ -637,7 +718,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
           </span>
           <h1 className="text-2xl font-bold text-slate-900 mt-2">AI SAMRAT Command Center</h1>
           <p className="text-xs text-slate-500">
-            Enterprise Roster • Intelligence Centre • Live Proctoring (5 Warnings) • Question Bank (600 MCQs)
+            Enterprise Roster • Intelligence Centre • Live Proctoring (5 Warnings) • Question Bank
           </p>
         </div>
 
@@ -666,9 +747,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 text-xs font-semibold">
         {[
           { id: 'overview', label: 'Command Center', icon: LayoutDashboard },
-          { id: 'students', label: `Student Management (${students.length || 43})`, icon: Users },
-          { id: 'examinations', label: `Exam Management (${examinations.length || 12})`, icon: Layers },
-          { id: 'questions', label: 'Question Bank (600 MCQs)', icon: BookOpen },
+          { id: 'students', label: `Student Management (${students.length})`, icon: Users },
+          { id: 'examinations', label: `Exam Management (${examinations.length})`, icon: Layers },
+          { id: 'questions', label: 'Question Bank', icon: BookOpen },
           { id: 'proctoring', label: `Live Proctoring (${participants.length})`, icon: Video, activeBadge: participants.length > 0 },
           {
             id: 'submissions',
@@ -681,6 +762,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
           { id: 'analytics', label: 'Performance Analytics', icon: BarChart3 },
           { id: 'intelligence', label: 'Intelligence Centre', icon: Sparkles, badge: true, badgeText: 'AI' },
           { id: 'systemHealth', label: 'System Health', icon: Activity },
+          { id: 'auditLogs', label: 'Audit Logs', icon: ShieldAlert },
           { id: 'backups', label: 'Backup & Recovery', icon: HardDrive },
         ].map((tab) => {
           const Icon = tab.icon;
@@ -839,7 +921,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {filteredEmployees.map((e) => (
+                {filteredEmployees.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="p-8 text-center text-slate-400">
+                      No students or employees found. Use "+ Add Employee" or "Import Roster" to add candidates.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredEmployees.map((e) => (
                   <tr key={e.id} className="hover:bg-slate-50/80 transition">
                     <td className="p-4 font-semibold text-slate-900">{e.fullName}</td>
                     <td className="p-4 text-slate-600">{e.email}</td>
@@ -881,19 +970,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                       )}
 
                       <button
-                        onClick={() => handleResetEmployeeLogin(e.id, e.email || e.fullName)}
+                        onClick={() => setResettingEmployee(e)}
                         className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 transition"
-                        title="Allow this candidate to sign in one more time"
+                        title="Reset password or unlock 1-time login credentials"
                       >
-                        Reset Login
+                        Reset Credentials
                       </button>
 
                       <button
                         onClick={() => setAssigningEmployee(e)}
                         className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition"
-                        title="Assign Examination Modules & Pseudocode Tests"
+                        title="Assign or Reassign Examinations (clear missed attempts & unlock retake)"
                       >
-                        Assign Exams
+                        Assign / Reassign
                       </button>
 
                       <button
@@ -908,7 +997,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                       </button>
                     </td>
                   </tr>
-                ))}
+                )))}
               </tbody>
             </table>
           </div>
@@ -926,7 +1015,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
               </p>
             </div>
 
-            <div className="flex items-center space-x-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleToggleCodingExam}
+                disabled={togglingExamId === 'CODING'}
+                className={`flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold transition shadow-xs disabled:opacity-50 ${
+                  codingExamActive
+                    ? 'bg-rose-600 text-white hover:bg-rose-700'
+                    : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                }`}
+              >
+                <span>
+                  {togglingExamId === 'CODING'
+                    ? 'Updating...'
+                    : codingExamActive
+                    ? 'End Coding Exam'
+                    : 'Start Coding Exam'}
+                </span>
+              </button>
               <button
                 onClick={() => setShowPseudocodeModal(true)}
                 className="flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition shadow-xs"
@@ -1046,18 +1153,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                         </span>
                       </td>
                       <td className="p-4 text-center">
-                        <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <CheckCircle2 className="w-3 h-3" />
-                          <span>ACTIVE</span>
-                        </span>
+                        {ex.active !== false ? (
+                          <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>ACTIVE</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                            <span>ENDED</span>
+                          </span>
+                        )}
                       </td>
                       <td className="p-4 text-right">
-                        <button
-                          onClick={() => handleDeleteExamination(ex.id, ex.title)}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
-                        >
-                          Remove
-                        </button>
+                        <div className="flex items-center justify-end space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleExamActive(ex)}
+                            disabled={togglingExamId === ex.id}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition disabled:opacity-50 ${
+                              ex.active !== false
+                                ? 'bg-amber-50 text-amber-800 hover:bg-amber-100 border-amber-200'
+                                : 'bg-emerald-600 text-white hover:bg-emerald-700 border-emerald-600'
+                            }`}
+                          >
+                            {togglingExamId === ex.id
+                              ? '...'
+                              : ex.active !== false
+                              ? 'End Exam'
+                              : 'Start Exam'}
+                          </button>
+                          <button
+                            onClick={() => handleDeleteExamination(ex.id, ex.title)}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                          >
+                            Remove
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )))}
@@ -1430,15 +1561,280 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 {f.label}
               </button>
             ))}
+
+            <button
+              type="button"
+              onClick={() => setShowCriteriaBar((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-xl font-bold transition border flex items-center space-x-1.5 ${
+                criteriaValue.trim() !== ''
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                  : showCriteriaBar
+                  ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
+                  : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+              }`}
+            >
+              <span>
+                {criteriaValue.trim() !== ''
+                  ? `Criteria: ${criteriaOp} ${criteriaValue}${criteriaMetric === 'PERCENTAGE' ? '%' : ' Marks'}`
+                  : 'Filter by Criteria (60%>, 75%>)'}
+              </span>
+            </button>
+          </div>
+
+          {showCriteriaBar && (
+            <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5 text-xs space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-indigo-950">
+                  Filter Submissions by Score / Percentage Criteria
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { label: '60% >', op: '>=' as const, val: '60', metric: 'PERCENTAGE' as const },
+                    { label: '75% >', op: '>=' as const, val: '75', metric: 'PERCENTAGE' as const },
+                    { label: '80% >', op: '>=' as const, val: '80', metric: 'PERCENTAGE' as const },
+                    { label: '90% >', op: '>=' as const, val: '90', metric: 'PERCENTAGE' as const },
+                    { label: '< 60%', op: '<' as const, val: '60', metric: 'PERCENTAGE' as const },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setCriteriaMetric(preset.metric);
+                        setCriteriaOp(preset.op);
+                        setCriteriaValue(preset.val);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg font-bold border transition ${
+                        criteriaMetric === preset.metric &&
+                        criteriaOp === preset.op &&
+                        criteriaValue === preset.val
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={criteriaMetric}
+                  onChange={(e) => setCriteriaMetric(e.target.value as any)}
+                  aria-label="Criteria metric"
+                  className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-white text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="PERCENTAGE">Percentage (%)</option>
+                  <option value="SCORE">Final Score (Marks)</option>
+                </select>
+
+                <select
+                  value={criteriaOp}
+                  onChange={(e) => setCriteriaOp(e.target.value as any)}
+                  aria-label="Criteria operator"
+                  className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-white text-slate-800 font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value=">=">&gt;= (At least)</option>
+                  <option value=">">&gt; (Greater than)</option>
+                  <option value="<=">&lt;= (At most)</option>
+                  <option value="<">&lt; (Less than)</option>
+                </select>
+
+                <input
+                  type="number"
+                  step="any"
+                  value={criteriaValue}
+                  onChange={(e) => setCriteriaValue(e.target.value)}
+                  placeholder={criteriaMetric === 'PERCENTAGE' ? 'Enter % e.g. 60, 75' : 'Enter marks e.g. 30'}
+                  className="w-44 px-3 py-1.5 rounded-xl border border-indigo-200 bg-white text-slate-900 font-semibold placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+
+                {criteriaValue.trim() !== '' && (
+                  <button
+                    type="button"
+                    onClick={() => setCriteriaValue('')}
+                    className="px-3 py-1.5 rounded-xl font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition"
+                  >
+                    Clear Criteria
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Admin Choice Filters & Sorting */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-xs space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
+              <div className="sm:col-span-2 xl:col-span-2 relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={submissionSearch}
+                  onChange={(e) => setSubmissionSearch(e.target.value)}
+                  placeholder="Search candidate, USN/ID, #submission, subject..."
+                  className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <select
+                value={submissionResultFilter}
+                onChange={(e) => setSubmissionResultFilter(e.target.value as any)}
+                aria-label="Filter by result"
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="ALL">Result: All</option>
+                <option value="PASSED">Passed Only</option>
+                <option value="FAILED">Failed Only</option>
+              </select>
+
+              <select
+                value={submissionTypeFilter}
+                onChange={(e) => setSubmissionTypeFilter(e.target.value as any)}
+                aria-label="Filter by exam type"
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="ALL">Type: All</option>
+                <option value="MCQ">MCQ Only</option>
+                <option value="PSEUDOCODE">Pseudocode Only</option>
+              </select>
+
+              <select
+                value={submissionSubjectFilter}
+                onChange={(e) => setSubmissionSubjectFilter(e.target.value)}
+                aria-label="Filter by subject"
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="ALL">Subject: All</option>
+                {Array.from(new Set(submissions.map((s) => s.subject).filter(Boolean))).map((subj) => (
+                  <option key={subj} value={subj}>
+                    {subj}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={submissionDeptFilter}
+                onChange={(e) => setSubmissionDeptFilter(e.target.value)}
+                aria-label="Filter by branch or department"
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="ALL">Branch: All</option>
+                {Array.from(new Set(submissions.map((s) => s.department).filter(Boolean))).map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center space-x-2">
+                <select
+                  value={submissionSetFilter}
+                  onChange={(e) => setSubmissionSetFilter(e.target.value)}
+                  aria-label="Filter by question set"
+                  className="w-1/2 px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="ALL">Set: All</option>
+                  {['A', 'B', 'C', 'D'].map((st) => (
+                    <option key={st} value={st}>
+                      Set {st}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={submissionSortBy}
+                  onChange={(e) => setSubmissionSortBy(e.target.value as any)}
+                  aria-label="Sort submissions"
+                  className="w-1/2 px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="NEWEST">Sort: Newest</option>
+                  <option value="SCORE_DESC">Score: High → Low</option>
+                  <option value="SCORE_ASC">Score: Low → High</option>
+                  <option value="INTEGRITY_ASC">Integrity: Low → High</option>
+                  <option value="NAME_ASC">Name: A → Z</option>
+                </select>
+              </div>
+            </div>
+
+            {(submissionFilter !== 'ALL' ||
+              submissionSearch.trim() !== '' ||
+              submissionResultFilter !== 'ALL' ||
+              submissionTypeFilter !== 'ALL' ||
+              submissionSubjectFilter !== 'ALL' ||
+              submissionDeptFilter !== 'ALL' ||
+              submissionSetFilter !== 'ALL' ||
+              submissionSortBy !== 'NEWEST' ||
+              criteriaValue.trim() !== '') && (
+              <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px] text-slate-500">
+                <span>Custom admin filters active</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmissionFilter('ALL');
+                    setSubmissionSearch('');
+                    setSubmissionResultFilter('ALL');
+                    setSubmissionTypeFilter('ALL');
+                    setSubmissionSubjectFilter('ALL');
+                    setSubmissionDeptFilter('ALL');
+                    setSubmissionSetFilter('ALL');
+                    setSubmissionSortBy('NEWEST');
+                    setCriteriaValue('');
+                  }}
+                  className="font-bold text-blue-600 hover:text-blue-800 hover:underline"
+                >
+                  Reset All Filters
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
             {(() => {
-              const filteredSubmissions = submissions.filter((sub) => {
-                if (submissionFilter === 'PENDING_REVIEW') return sub.evaluationStatus === 'PENDING_REVIEW';
-                if (submissionFilter === 'APPROVED') return sub.evaluationStatus !== 'PENDING_REVIEW';
-                return true;
-              });
+              const q = submissionSearch.trim().toLowerCase();
+              const filteredSubmissions = submissions
+                .filter((sub) => {
+                  if (submissionFilter === 'PENDING_REVIEW' && sub.evaluationStatus !== 'PENDING_REVIEW') return false;
+                  if (submissionFilter === 'APPROVED' && sub.evaluationStatus === 'PENDING_REVIEW') return false;
+                  if (submissionResultFilter === 'PASSED' && (sub.evaluationStatus === 'PENDING_REVIEW' || !sub.isPassed)) {
+                    return false;
+                  }
+                  if (submissionResultFilter === 'FAILED' && (sub.evaluationStatus === 'PENDING_REVIEW' || sub.isPassed)) {
+                    return false;
+                  }
+                  const sType = (sub.examType || 'MCQ').toUpperCase();
+                  if (submissionTypeFilter !== 'ALL' && sType !== submissionTypeFilter) return false;
+                  if (submissionSubjectFilter !== 'ALL' && sub.subject !== submissionSubjectFilter) return false;
+                  if (submissionDeptFilter !== 'ALL' && sub.department !== submissionDeptFilter) return false;
+                  if (submissionSetFilter !== 'ALL' && (sub.setName || '').toUpperCase() !== submissionSetFilter) {
+                    return false;
+                  }
+                  if (criteriaValue.trim() !== '') {
+                    const threshold = Number(criteriaValue);
+                    if (!Number.isNaN(threshold)) {
+                      if (sub.evaluationStatus === 'PENDING_REVIEW') return false;
+                      const metricVal = criteriaMetric === 'PERCENTAGE' ? (sub.percentage ?? 0) : (sub.finalScore ?? 0);
+                      if (criteriaOp === '>=' && !(metricVal >= threshold)) return false;
+                      if (criteriaOp === '>' && !(metricVal > threshold)) return false;
+                      if (criteriaOp === '<=' && !(metricVal <= threshold)) return false;
+                      if (criteriaOp === '<' && !(metricVal < threshold)) return false;
+                    }
+                  }
+                  if (q) {
+                    const matchName = (sub.employeeName || '').toLowerCase().includes(q);
+                    const matchCode = (sub.employeeCode || '').toLowerCase().includes(q);
+                    const matchDept = (sub.department || '').toLowerCase().includes(q);
+                    const matchSubj = (sub.subject || '').toLowerCase().includes(q);
+                    const matchId = `#${sub.submissionId}`.includes(q) || String(sub.submissionId) === q;
+                    if (!matchName && !matchCode && !matchDept && !matchSubj && !matchId) return false;
+                  }
+                  return true;
+                })
+                .sort((a, b) => {
+                  if (submissionSortBy === 'SCORE_DESC') return (b.percentage ?? 0) - (a.percentage ?? 0);
+                  if (submissionSortBy === 'SCORE_ASC') return (a.percentage ?? 0) - (b.percentage ?? 0);
+                  if (submissionSortBy === 'INTEGRITY_ASC') return (a.integrityScore ?? 100) - (b.integrityScore ?? 100);
+                  if (submissionSortBy === 'NAME_ASC') return (a.employeeName || '').localeCompare(b.employeeName || '');
+                  return b.submissionId - a.submissionId;
+                });
               const visibleIds = filteredSubmissions.map((s) => s.submissionId);
               const allVisibleSelected =
                 visibleIds.length > 0 && visibleIds.every((id) => selectedSubmissionIds.includes(id));
@@ -1499,6 +1895,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                         {isPseudo && (
                           <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold">
                             PSEUDOCODE
+                          </span>
+                        )}
+                        {sub.examType === 'CODING' && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">
+                            CODING
                           </span>
                         )}
                       </div>
@@ -1603,6 +2004,85 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
               <Code className="w-4 h-4" />
               <span>Create / Upload Pseudocode Test</span>
             </button>
+          </div>
+
+          {/* Custom Coding Questions & Test Cases Card */}
+          <div className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center space-x-2">
+                  <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold uppercase tracking-wider">
+                    Coding Portal
+                  </span>
+                  <h2 className="text-base font-bold text-slate-900">
+                    Coding Questions, Test Cases &amp; Expected Output
+                  </h2>
+                </div>
+                <p className="text-xs text-slate-600">
+                  Add custom coding challenges with visible &amp; hidden stdin/stdout test cases and assign them directly to students in Coding Assessments.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCodingModal(true)}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 transition shadow-xs flex items-center space-x-1.5 shrink-0"
+              >
+                <Code className="w-4 h-4" />
+                <span>Create &amp; Assign Coding Question</span>
+              </button>
+            </div>
+
+            {customCodingProblems.length > 0 && (
+              <div className="bg-white border border-emerald-200 rounded-xl overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-emerald-50/70 text-slate-500 uppercase tracking-wider border-b border-emerald-100">
+                    <tr>
+                      <th className="p-3">Coding Question</th>
+                      <th className="p-3">Difficulty</th>
+                      <th className="p-3">Test Cases</th>
+                      <th className="p-3">Assigned To</th>
+                      <th className="p-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                    {customCodingProblems.map((cp) => (
+                      <tr key={cp.id} className="hover:bg-slate-50">
+                        <td className="p-3 font-bold text-slate-900">
+                          {cp.title}
+                          <div className="text-[11px] font-normal text-slate-500">{cp.category}</div>
+                        </td>
+                        <td className="p-3">
+                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">
+                            {cp.difficulty}
+                          </span>
+                        </td>
+                        <td className="p-3 font-mono font-semibold text-emerald-700">
+                          {cp.testCasesCount} case(s)
+                        </td>
+                        <td className="p-3 text-[11px] text-slate-600">
+                          {cp.assignedEmployeeIds === 'ALL'
+                            ? 'All Students'
+                            : `${String(cp.assignedEmployeeIds).split(',').length} Selected Student(s)`}
+                        </td>
+                        <td className="p-3 text-right">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm(`Delete coding question "${cp.title}"?`)) return;
+                              await apiRequest(`/admin/coding-problems/${cp.id}`, { method: 'DELETE' });
+                              setCustomCodingProblems((prev) => prev.filter((item) => item.id !== cp.id));
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           {/* Upload Question Paper PDF & Answer Key -> Generate 4 Random Sets */}
@@ -2143,6 +2623,157 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
         </div>
       )}
 
+      {/* TAB: AUDIT LOGS */}
+      {activeTab === 'auditLogs' && (
+        <div className="space-y-5 animate-in fade-in duration-200">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 flex items-center space-x-2">
+                <ShieldAlert className="w-5 h-5 text-blue-600" />
+                <span>System Security &amp; Administrative Audit Logs</span>
+              </h2>
+              <p className="text-xs text-slate-500">
+                Immutable audit trail of exam start/stop events, credential resets, exam assignments, and score updates.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setAuditViewMode('10MIN')}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+                    auditViewMode === '10MIN' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  10-Min Intervals
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuditViewMode('RAW')}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+                    auditViewMode === 'RAW' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Raw Events
+                </button>
+              </div>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={auditSearch}
+                  onChange={(e) => setAuditSearch(e.target.value)}
+                  placeholder="Search action, actor, or details..."
+                  className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 w-60 focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => apiRequest<any[]>('/admin/audit-logs').then(setAuditLogs).catch(console.error)}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 transition"
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                <tr>
+                  <th className="p-3.5">{auditViewMode === '10MIN' ? '10-Minute Interval' : 'Timestamp'}</th>
+                  <th className="p-3.5">Actor</th>
+                  <th className="p-3.5">{auditViewMode === '10MIN' ? 'Actions Summary' : 'Action'}</th>
+                  <th className="p-3.5">{auditViewMode === '10MIN' ? 'Events' : 'Entity / Status'}</th>
+                  <th className="p-3.5">Details</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-slate-700">
+                {(() => {
+                  const q = auditSearch.trim().toLowerCase();
+                  const filtered = auditLogs.filter((log) => {
+                    if (!q) return true;
+                    return (
+                      log.action?.toLowerCase().includes(q) ||
+                      log.performedBy?.toLowerCase().includes(q) ||
+                      log.entityName?.toLowerCase().includes(q) ||
+                      log.details?.toLowerCase().includes(q)
+                    );
+                  });
+                  if (filtered.length === 0) {
+                    return (
+                      <tr>
+                        <td colSpan={5} className="p-10 text-center text-slate-400">
+                          No audit log events found.
+                        </td>
+                      </tr>
+                    );
+                  }
+                  if (auditViewMode === '10MIN') {
+                    const buckets = new Map<number, any[]>();
+                    filtered.forEach((log) => {
+                      const ms = log.timestamp ? new Date(log.timestamp).getTime() : 0;
+                      const bucketStart = Math.floor(ms / 600000) * 600000;
+                      if (!buckets.has(bucketStart)) buckets.set(bucketStart, []);
+                      buckets.get(bucketStart)!.push(log);
+                    });
+                    const sortedBuckets = Array.from(buckets.entries()).sort((a, b) => b[0] - a[0]);
+                    return sortedBuckets.map(([bucketStart, items]) => {
+                      const startStr = new Date(bucketStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                      const endStr = new Date(bucketStart + 600000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                      const dateStr = new Date(bucketStart).toLocaleDateString();
+                      const actors = Array.from(new Set(items.map((x) => x.performedBy).filter(Boolean))).join(', ');
+                      const actionCounts: Record<string, number> = {};
+                      items.forEach((x) => {
+                        actionCounts[x.action] = (actionCounts[x.action] || 0) + 1;
+                      });
+                      return (
+                        <tr key={bucketStart} className="hover:bg-slate-50/70 transition">
+                          <td className="p-3.5 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                            <div className="font-bold text-slate-800">{startStr} – {endStr}</div>
+                            <div className="text-[10px] text-slate-400">{dateStr}</div>
+                          </td>
+                          <td className="p-3.5 font-semibold text-slate-900">{actors || '-'}</td>
+                          <td className="p-3.5">
+                            <div className="flex flex-wrap gap-1">
+                              {Object.entries(actionCounts).map(([act, cnt]) => (
+                                <span
+                                  key={act}
+                                  className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] font-bold"
+                                >
+                                  {act} ({cnt})
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="p-3.5 font-mono font-bold text-slate-700">{items.length}</td>
+                          <td className="p-3.5 text-slate-600">{items[0]?.details || '-'}</td>
+                        </tr>
+                      );
+                    });
+                  }
+                  return filtered.slice(0, 200).map((log) => (
+                    <tr key={log.id} className="hover:bg-slate-50/70 transition">
+                      <td className="p-3.5 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                        {log.timestamp ? new Date(log.timestamp).toLocaleString() : '-'}
+                      </td>
+                      <td className="p-3.5 font-semibold text-slate-900">{log.performedBy}</td>
+                      <td className="p-3.5">
+                        <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] font-bold">
+                          {log.action}
+                        </span>
+                      </td>
+                      <td className="p-3.5 font-mono text-[11px] text-slate-600">{log.entityName || '-'}</td>
+                      <td className="p-3.5 text-slate-700">{log.details}</td>
+                    </tr>
+                  ));
+                })()}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* TAB 9: BACKUP & DISASTER RECOVERY */}
       {activeTab === 'backups' && (
         <div className="space-y-6 animate-in fade-in duration-200">
@@ -2216,24 +2847,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
               <button onClick={() => setInspectedParticipant(null)} className="text-slate-400 hover:text-slate-800 font-bold">✕</button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="bg-slate-900 aspect-video rounded-xl flex items-center justify-center text-xs text-slate-400 border border-slate-800 relative">
-                <div className="text-center">
-                  <Video className="w-6 h-6 text-emerald-400 mx-auto mb-1 animate-pulse" />
-                  <span>Webcam Stream</span>
-                </div>
-                <div className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[10px] font-mono">
-                  GREEN BOX TRACKING
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="bg-slate-900 aspect-video rounded-xl flex items-center justify-center text-xs text-slate-400 border border-slate-800 relative overflow-hidden">
+                {liveSnapshot?.available && liveSnapshot?.imageBase64 ? (
+                  <img
+                    src={liveSnapshot.imageBase64}
+                    alt={`Live camera feed for ${inspectedParticipant.employeeName}`}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="text-center">
+                    <Video className="w-6 h-6 text-emerald-400 mx-auto mb-1 animate-pulse" />
+                    <span>Waiting for live camera frame...</span>
+                  </div>
+                )}
+                <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/70 text-emerald-400 text-[10px] font-mono flex items-center space-x-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                  <span>{liveSnapshot?.headPosition || 'LIVE CAMERA FEED'}</span>
                 </div>
               </div>
 
-              <div className="bg-slate-900 aspect-video rounded-xl flex items-center justify-center text-xs text-slate-400 border border-slate-800 relative">
-                <div className="text-center">
-                  <Monitor className="w-6 h-6 text-blue-400 mx-auto mb-1" />
-                  <span>Screen Stream</span>
+              <div className="bg-slate-900 aspect-video rounded-xl flex flex-col items-center justify-center text-xs text-slate-300 border border-slate-800 relative p-4 space-y-2">
+                <Monitor className="w-6 h-6 text-blue-400" />
+                <div className="font-bold text-white">{liveSnapshot?.examTitle || 'Active Assessment Session'}</div>
+                <div className="text-[11px] text-slate-400 font-mono">
+                  Tracking: {liveSnapshot?.trackingState || 'FOCUSED'}
                 </div>
+                {liveSnapshot?.updatedAt && (
+                  <div className="text-[10px] text-slate-500 font-mono">
+                    Last Frame: {new Date(liveSnapshot.updatedAt).toLocaleTimeString()}
+                  </div>
+                )}
                 <div className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-400 text-[10px] font-mono">
-                  DESKTOP SHARE
+                  TELEMETRY &amp; STATUS
                 </div>
               </div>
             </div>
@@ -2380,6 +3026,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 <span>
                   {selectedSubmission.examType === 'PSEUDOCODE'
                     ? `Pseudocode Responses & Grading (${selectedSubmission.reviews?.length || 0} Questions)`
+                    : selectedSubmission.examType === 'CODING'
+                    ? `Coding Solutions & Candidate Answers (${selectedSubmission.reviews?.length || 0} Problems)`
                     : `Question Paper & Candidate Choices (${selectedSubmission.reviews?.length || 50} MCQs)`}
                 </span>
               </button>
@@ -2404,22 +3052,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 {selectedSubmission.reviews && selectedSubmission.reviews.length > 0 ? (
                   selectedSubmission.reviews.map((rev) => {
                     const isPseudoQ = rev.questionType === 'PSEUDOCODE';
-                    if (isPseudoQ) {
+                    const isCodingQ = rev.questionType === 'CODING';
+                    if (isPseudoQ || isCodingQ) {
                       const hasText = !!(rev.textResponse && rev.textResponse.trim());
                       const awarded = pseudoMarks[rev.displayOrder] ?? rev.marksAwarded ?? 0;
                       return (
                         <div
                           key={rev.displayOrder}
-                          className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/25 text-xs space-y-3"
+                          className={`p-4 rounded-2xl border text-xs space-y-3 ${
+                            isCodingQ
+                              ? 'border-emerald-200 bg-emerald-50/25'
+                              : 'border-indigo-200 bg-indigo-50/25'
+                          }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center space-x-2">
-                              <span className="font-bold text-white bg-indigo-600 px-2 py-0.5 rounded-md font-mono">
+                              <span
+                                className={`font-bold text-white px-2 py-0.5 rounded-md font-mono ${
+                                  isCodingQ ? 'bg-emerald-600' : 'bg-indigo-600'
+                                }`}
+                              >
                                 Q{rev.displayOrder}
                               </span>
                               <span className="font-mono text-slate-500">{rev.questionCode}</span>
-                              <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold">
-                                PSEUDOCODE
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  isCodingQ
+                                    ? 'bg-emerald-100 text-emerald-700'
+                                    : 'bg-indigo-100 text-indigo-700'
+                                }`}
+                              >
+                                {isCodingQ ? 'CODING' : 'PSEUDOCODE'}
                               </span>
                               <span className="text-slate-600 font-medium">{rev.topic}</span>
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold uppercase">
@@ -2427,25 +3090,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                               </span>
                             </div>
 
-                            <div className="flex items-center space-x-2">
-                              <label className="text-[11px] font-bold text-slate-700">
-                                Marks (0 - {rev.maxMarks}):
-                              </label>
-                              <input
-                                type="number"
-                                min={0}
-                                max={rev.maxMarks}
-                                step={0.5}
-                                value={awarded}
-                                onChange={(e) =>
-                                  setPseudoMarks((prev) => ({
-                                    ...prev,
-                                    [rev.displayOrder]: Math.max(0, Math.min(rev.maxMarks, Number(e.target.value))),
-                                  }))
-                                }
-                                className="w-20 px-2.5 py-1 rounded-lg border border-indigo-300 bg-white font-bold text-indigo-800 focus:outline-none focus:border-indigo-600"
-                              />
-                            </div>
+                            {isCodingQ ? (
+                              <span
+                                className={`px-2.5 py-1 rounded-lg font-bold text-[11px] border ${
+                                  rev.isCorrect
+                                    ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                Auto-Judged: {rev.marksAwarded} / {rev.maxMarks} Marks
+                              </span>
+                            ) : (
+                              <div className="flex items-center space-x-2">
+                                <label className="text-[11px] font-bold text-slate-700">
+                                  Marks (0 - {rev.maxMarks}):
+                                </label>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={rev.maxMarks}
+                                  step={0.5}
+                                  value={awarded}
+                                  onChange={(e) =>
+                                    setPseudoMarks((prev) => ({
+                                      ...prev,
+                                      [rev.displayOrder]: Math.max(0, Math.min(rev.maxMarks, Number(e.target.value))),
+                                    }))
+                                  }
+                                  className="w-20 px-2.5 py-1 rounded-lg border border-indigo-300 bg-white font-bold text-indigo-800 focus:outline-none focus:border-indigo-600"
+                                />
+                              </div>
+                            )}
                           </div>
 
                           <p className="text-slate-900 font-semibold text-xs leading-relaxed whitespace-pre-wrap">
@@ -2454,7 +3129,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
 
                           <div className="space-y-1">
                             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                              Employee&apos;s Submitted Pseudocode
+                              {isCodingQ ? "Student's Submitted Code & Test Results" : "Employee's Submitted Pseudocode"}
                             </span>
                             {hasText ? (
                               <pre className="p-3 rounded-xl bg-slate-900 text-slate-100 font-mono text-[11px] leading-relaxed overflow-x-auto whitespace-pre-wrap border border-slate-700">
@@ -2462,7 +3137,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                               </pre>
                             ) : (
                               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 italic">
-                                Candidate left this pseudocode question unanswered.
+                                {isCodingQ
+                                  ? 'Candidate left this coding problem unanswered.'
+                                  : 'Candidate left this pseudocode question unanswered.'}
                               </div>
                             )}
                           </div>
@@ -2882,7 +3559,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
             refreshEmployees();
             setRosterNotice({
               type: 'success',
-              text: `Updated assigned examinations for ${assigningEmployee.fullName}.`,
+              text: `Updated / reassigned examinations for ${assigningEmployee.fullName}.`,
+            });
+          }}
+        />
+      )}
+
+      {/* Reset Login Credentials Modal */}
+      {resettingEmployee && (
+        <ResetCredentialsModal
+          employee={resettingEmployee}
+          onClose={() => setResettingEmployee(null)}
+          onResetSuccess={(message) => {
+            refreshEmployees();
+            setRosterNotice({
+              type: 'success',
+              text: message,
+            });
+          }}
+        />
+      )}
+
+      {/* Custom Coding Problem & Test Cases Modal */}
+      {showCodingModal && (
+        <CodingProblemModal
+          employees={students}
+          onClose={() => setShowCodingModal(false)}
+          onCreated={(message) => {
+            apiRequest<any[]>('/admin/coding-problems').then(setCustomCodingProblems).catch(() => {});
+            setRosterNotice({
+              type: 'success',
+              text: message,
             });
           }}
         />

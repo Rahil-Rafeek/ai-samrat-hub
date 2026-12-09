@@ -14,6 +14,7 @@ export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, on
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<'ALL' | 'SELECTED'>('ALL');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [resetAttempts, setResetAttempts] = useState<boolean>(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -41,7 +42,11 @@ export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, on
 
       await apiRequest(`/admin/employees/${employee.id}/assign-exams`, {
         method: 'POST',
-        body: JSON.stringify({ assignedExamIds }),
+        body: JSON.stringify({
+          assignedExamIds,
+          resetAttempts,
+          unlockLogin: resetAttempts,
+        }),
       });
       onAssigned();
       onClose();
@@ -61,7 +66,7 @@ export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, on
               <Layers className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-slate-900">Assign Examinations &amp; Pseudocode Tests</h2>
+              <h2 className="text-sm font-bold text-slate-900">Assign / Reassign Examinations</h2>
               <p className="text-[11px] text-slate-500">
                 {employee.fullName} ({employee.employeeCode})
               </p>
@@ -164,6 +169,22 @@ export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, on
               )}
             </div>
           )}
+          <label className="flex items-start space-x-3 p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={resetAttempts}
+              onChange={(e) => setResetAttempts(e.target.checked)}
+              className="mt-0.5 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+            />
+            <div>
+              <div className="font-bold text-amber-950">
+                Reassign Exam &amp; Allow Retake (Clear Missed / Previous Attempt &amp; Unlock Login)
+              </div>
+              <div className="text-[11px] text-amber-800 mt-0.5">
+                Use this when a student missed an exam due to an error, timeout, or technical disconnection. Clears their prior attempt for the assigned exam(s) and unlocks 1-time login.
+              </div>
+            </div>
+          </label>
         </div>
 
         <div className="p-4 border-t border-slate-200 flex items-center justify-end space-x-2 bg-slate-50">
@@ -181,7 +202,7 @@ export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, on
             className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition flex items-center space-x-1.5"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>{saving ? 'Saving...' : 'Save Assignments'}</span>
+            <span>{saving ? 'Saving...' : resetAttempts ? 'Reassign & Unlock Exam' : 'Save Assignments'}</span>
           </button>
         </div>
       </div>

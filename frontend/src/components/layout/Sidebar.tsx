@@ -9,6 +9,7 @@ import {
   BarChart3,
   Users,
   ShieldCheck,
+  ShieldAlert,
   HardDrive,
   Code,
   Sparkles,
@@ -67,6 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onSelectView }) =
     { id: 'certificates', label: 'Certificates Registry', icon: Award },
     { id: 'analytics', label: 'Performance Analytics', icon: BarChart3 },
     { id: 'systemHealth', label: 'System Health', icon: Activity },
+    { id: 'auditLogs', label: 'Audit Logs', icon: ShieldAlert },
     { id: 'backups', label: 'Backup & Recovery', icon: HardDrive },
     { id: 'verify', label: 'Verify Credential', icon: ShieldCheck },
   ];

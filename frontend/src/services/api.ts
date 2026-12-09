@@ -1,14 +1,16 @@
 const BASE_URL = '/api';
 
 export function getAuthToken(): string | null {
-  return localStorage.getItem('aisamrat_token');
+  return sessionStorage.getItem('aisamrat_token');
 }
 
 export function setAuthToken(token: string): void {
-  localStorage.setItem('aisamrat_token', token);
+  sessionStorage.setItem('aisamrat_token', token);
 }
 
 export function removeAuthToken(): void {
+  sessionStorage.removeItem('aisamrat_token');
+  sessionStorage.removeItem('aisamrat_user');
   localStorage.removeItem('aisamrat_token');
   localStorage.removeItem('aisamrat_user');
 }
@@ -38,7 +40,10 @@ export async function apiRequest<T>(endpoint: string, options: RequestInit = {})
 
   if (!response.ok) {
     const errorText = await response.text();
-    let errorMsg = `Error ${response.status}: ${response.statusText}`;
+    let errorMsg = `Error ${response.status}: ${response.statusText || 'Request failed'}`;
+    if (response.status === 403 && !errorText) {
+      errorMsg = 'Access Denied (403): Admin privileges required for this action. Please sign in as Administrator.';
+    }
     try {
       const parsed = JSON.parse(errorText);
       if (parsed.message) errorMsg = parsed.message;

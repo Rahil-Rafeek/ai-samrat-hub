@@ -39,6 +39,8 @@ public class AdminController {
     private final com.aisamrat.examhub.service.IntelligenceService intelligenceService;
     private final com.aisamrat.examhub.service.QuestionPaperPdfService questionPaperPdfService;
     private final ExaminationRepository examinationRepository;
+    private final com.aisamrat.examhub.service.CodeExecutionService codeExecutionService;
+    private final com.aisamrat.examhub.service.ProctoringSnapshotService proctoringSnapshotService;
 
     public AdminController(
             ReportingService reportingService,
@@ -53,7 +55,9 @@ public class AdminController {
             com.aisamrat.examhub.service.EmployeeOnboardingService onboardingService,
             com.aisamrat.examhub.service.IntelligenceService intelligenceService,
             com.aisamrat.examhub.service.QuestionPaperPdfService questionPaperPdfService,
-            ExaminationRepository examinationRepository) {
+            ExaminationRepository examinationRepository,
+            com.aisamrat.examhub.service.CodeExecutionService codeExecutionService,
+            com.aisamrat.examhub.service.ProctoringSnapshotService proctoringSnapshotService) {
         this.reportingService = reportingService;
         this.backupService = backupService;
         this.attemptRepository = attemptRepository;
@@ -67,6 +71,8 @@ public class AdminController {
         this.intelligenceService = intelligenceService;
         this.questionPaperPdfService = questionPaperPdfService;
         this.examinationRepository = examinationRepository;
+        this.codeExecutionService = codeExecutionService;
+        this.proctoringSnapshotService = proctoringSnapshotService;
     }
 
     @GetMapping("/dashboard/stats")
@@ -149,7 +155,65 @@ public class AdminController {
 
     @GetMapping("/examinations")
     public ResponseEntity<List<Examination>> getActiveExaminations() {
-        return ResponseEntity.ok(examinationRepository.findByIsActiveTrue());
+        return ResponseEntity.ok(
+                examinationRepository.findAll().stream()
+                        .filter(e -> !"CODING-ASSESSMENT".equalsIgnoreCase(e.getCode()))
+                        .toList()
+        );
+    }
+
+    @PostMapping("/examinations/{id}/start")
+    public ResponseEntity<?> startExamination(
+            @PathVariable Long id,
+            org.springframework.security.core.Authentication auth) {
+        Examination exam = examinationRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Examination not found: " + id));
+        exam.setActive(true);
+        examinationRepository.save(exam);
+        String adminName = auth != null ? auth.getName() : "admin";
+        auditLogRepository.save(new AuditLog(adminName, "EXAM_STARTED", "ACTIVE",
+                "Started examination: " + exam.getTitle() + " (" + exam.getCode() + ")", null));
+        return ResponseEntity.ok(Map.of("success", true, "active", true, "message", "Examination started: " + exam.getTitle()));
+    }
+
+    @PostMapping("/examinations/{id}/end")
+    @org.springframework.transaction.annotation.Transactional
+    public ResponseEntity<?> endExamination(
+            @PathVariable Long id,
+            org.springframework.security.core.Authentication auth) {
+        Examination exam = examinationRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Examination not found: " + id));
+        exam.setActive(false);
+        examinationRepository.save(exam);
+        String adminName = auth != null ? auth.getName() : "admin";
+        auditLogRepository.save(new AuditLog(adminName, "EXAM_ENDED", "ENDED",
+                "Ended examination: " + exam.getTitle() + " (" + exam.getCode() + ")", null));
+        return ResponseEntity.ok(Map.of("success", true, "active", false, "message", "Examination ended: " + exam.getTitle()));
+    }
+
+    @GetMapping("/coding-exam/status")
+    public ResponseEntity<Map<String, Object>> getCodingExamStatus() {
+        return ResponseEntity.ok(Map.of("active", codeExecutionService.isCodingExamOpen()));
+    }
+
+    @PostMapping("/coding-exam/toggle")
+    public ResponseEntity<Map<String, Object>> toggleCodingExam(
+            @RequestBody(required = false) Map<String, Object> payload,
+            org.springframework.security.core.Authentication auth) {
+        boolean active = payload != null && payload.get("active") instanceof Boolean b
+                ? b
+                : !codeExecutionService.isCodingExamOpen();
+        codeExecutionService.setCodingExamOpen(active);
+        String adminName = auth != null ? auth.getName() : "admin";
+        auditLogRepository.save(new AuditLog(adminName, active ? "CODING_EXAM_STARTED" : "CODING_EXAM_ENDED",
+                active ? "ACTIVE" : "ENDED",
+                (active ? "Started" : "Ended") + " Coding Assessment portal for candidates", null));
+        return ResponseEntity.ok(Map.of("success", true, "active", active));
+    }
+
+    @GetMapping("/proctoring/snapshot/{attemptUuid}")
+    public ResponseEntity<Map<String, Object>> getCandidateLiveSnapshot(@PathVariable String attemptUuid) {
+        return ResponseEntity.ok(proctoringSnapshotService.getSnapshot(attemptUuid));
     }
 
     @PostMapping("/examinations/pseudocode")
@@ -288,6 +352,67 @@ public class AdminController {
         return ResponseEntity.ok(Map.of("message", "Question archived/deleted successfully."));
     }
 
+    // Admin Custom Coding Problems & Test Cases
+    @GetMapping("/coding-problems")
+    public ResponseEntity<List<Map<String, Object>>> getAdminCodingProblems() {
+        return ResponseEntity.ok(codeExecutionService.getAllCustomProblemsAdmin());
+    }
+
+    @PostMapping("/coding-problems")
+    public ResponseEntity<?> createAdminCodingProblem(@RequestBody Map<String, Object> payload) {
+        try {
+            return ResponseEntity.ok(codeExecutionService.createCustomProblem(payload));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", "Failed to create coding question: " + e.getMessage()));
+        }
+    }
+
+    @PostMapping(value = "/coding-problems/parse-pdf", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> parseCodingProblemsPdf(
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
+        try {
+            List<Map<String, Object>> parsed = codeExecutionService.parseCodingProblemsFromPdf(file);
+            return ResponseEntity.ok(Map.of(
+                    "success", true,
+                    "count", parsed.size(),
+                    "problems", parsed
+            ));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", "Failed to parse coding PDF: " + e.getMessage()));
+        }
+    }
+
+    @PostMapping(value = "/coding-problems/import-pdf", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> importCodingProblemsPdf(
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+            @RequestParam(value = "assignedEmployeeIds", defaultValue = "ALL") String assignedEmployeeIds) {
+        try {
+            return ResponseEntity.ok(codeExecutionService.importCodingProblemsFromPdf(file, assignedEmployeeIds));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", "Failed to import coding PDF: " + e.getMessage()));
+        }
+    }
+
+    @PostMapping("/coding-problems/{id}/assign")
+    public ResponseEntity<?> assignAdminCodingProblem(
+            @PathVariable Long id,
+            @RequestBody Map<String, String> payload) {
+        String assignedEmployeeIds = payload != null ? payload.getOrDefault("assignedEmployeeIds", "ALL") : "ALL";
+        return ResponseEntity.ok(codeExecutionService.updateCustomProblemAssignment(id, assignedEmployeeIds));
+    }
+
+    @DeleteMapping("/coding-problems/{id}")
+    public ResponseEntity<Map<String, Object>> deleteAdminCodingProblem(@PathVariable Long id) {
+        codeExecutionService.deleteCustomProblem(id);
+        return ResponseEntity.ok(Map.of("success", true, "message", "Coding problem deleted successfully."));
+    }
+
     // Backups
     @GetMapping("/backups")
     public ResponseEntity<List<BackupRecord>> getBackups() {
@@ -372,27 +497,55 @@ public class AdminController {
     @PostMapping("/employees/{id}/assign-exams")
     public ResponseEntity<com.aisamrat.examhub.dto.EmployeeDetailDto> assignExams(
             @PathVariable Long id,
-            @RequestBody Map<String, String> payload,
+            @RequestBody Map<String, Object> payload,
             org.springframework.security.core.Authentication auth) {
         String adminName = auth != null ? auth.getName() : "admin";
-        String examIds = payload.getOrDefault("assignedExamIds", "ALL");
-        return ResponseEntity.ok(onboardingService.assignExaminations(id, examIds, adminName));
+        Object rawIds = payload.get("assignedExamIds");
+        String examIds = rawIds != null ? rawIds.toString() : "ALL";
+        boolean resetAttempts = Boolean.TRUE.equals(payload.get("resetAttempts"));
+        boolean unlockLogin = Boolean.TRUE.equals(payload.get("unlockLogin"));
+        return ResponseEntity.ok(onboardingService.assignOrReassignExaminations(
+                id, examIds, resetAttempts, unlockLogin, adminName));
+    }
+
+    @PostMapping("/employees/{id}/reassign-exam")
+    public ResponseEntity<com.aisamrat.examhub.dto.EmployeeDetailDto> reassignExam(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> payload,
+            org.springframework.security.core.Authentication auth) {
+        String adminName = auth != null ? auth.getName() : "admin";
+        Object rawIds = payload != null ? payload.get("assignedExamIds") : null;
+        String examIds = rawIds != null ? rawIds.toString() : "ALL";
+        boolean unlockLogin = payload == null || !Boolean.FALSE.equals(payload.get("unlockLogin"));
+        return ResponseEntity.ok(onboardingService.assignOrReassignExaminations(
+                id, examIds, true, unlockLogin, adminName));
+    }
+
+    @PostMapping("/employees/{id}/reset-credentials")
+    public ResponseEntity<?> resetEmployeeCredentials(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> payload,
+            org.springframework.security.core.Authentication auth) {
+        try {
+            String adminName = auth != null ? auth.getName() : "admin";
+            String newPassword = payload != null && payload.get("newPassword") != null
+                    ? payload.get("newPassword").toString()
+                    : null;
+            boolean generatePassword = payload != null && Boolean.TRUE.equals(payload.get("generatePassword"));
+            boolean unlockLogin = payload == null || !Boolean.FALSE.equals(payload.get("unlockLogin"));
+            return ResponseEntity.ok(onboardingService.resetCredentials(
+                    id, newPassword, generatePassword, unlockLogin, adminName));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
     }
 
     @PostMapping("/employees/{id}/reset-login")
-    public ResponseEntity<Map<String, Object>> resetEmployeeLogin(@PathVariable Long id) {
-        Employee emp = employeeRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Employee not found with ID: " + id));
-        User user = emp.getUser();
-        if (user != null) {
-            user.setHasLoggedIn(false);
-            user.setLastLoginAt(null);
-            userRepository.save(user);
-        }
-        return ResponseEntity.ok(Map.of(
-                "success", true,
-                "message", "One-time login access reset successfully for " + (user != null ? user.getEmail() : emp.getEmployeeCode())
-        ));
+    public ResponseEntity<Map<String, Object>> resetEmployeeLogin(
+            @PathVariable Long id,
+            org.springframework.security.core.Authentication auth) {
+        String adminName = auth != null ? auth.getName() : "admin";
+        return ResponseEntity.ok(onboardingService.resetCredentials(id, null, false, true, adminName));
     }
 
     @GetMapping("/employees/details")
