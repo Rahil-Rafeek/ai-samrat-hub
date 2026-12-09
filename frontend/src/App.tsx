@@ -217,7 +217,7 @@ export const App: React.FC = () => {
         <main className="flex-1 overflow-y-auto">
           {currentView === 'coding' && (
             <div className="p-6">
-              <CodeAssessmentView />
+              <CodeAssessmentView onBackToDashboard={() => setCurrentView('dashboard')} />
             </div>
           )}
 
@@ -232,6 +232,7 @@ export const App: React.FC = () => {
           {user.role === 'EMPLOYEE' && (currentView === 'dashboard' || !['skillmatrix', 'coding', 'certificates', 'verify'].includes(currentView)) && (
             <EmployeeDashboard
               onStartExam={(exam) => setSelectedExamForInstructions(exam)}
+              onStartCodingExam={() => setCurrentView('coding')}
               onViewCertificates={() => setCurrentView('certificates')}
               onViewSkillMatrix={() => setCurrentView('skillmatrix')}
             />

@@ -2,17 +2,22 @@ package com.aisamrat.examhub.service;
 
 import com.aisamrat.examhub.dto.CodeExecutionRequest;
 import com.aisamrat.examhub.dto.CodeExecutionResponse;
-import com.aisamrat.examhub.entity.CodingProblemEntity;
-import com.aisamrat.examhub.entity.Employee;
-import com.aisamrat.examhub.repository.CodingProblemRepository;
-import com.aisamrat.examhub.repository.EmployeeRepository;
-import com.aisamrat.examhub.repository.UserRepository;
+import com.aisamrat.examhub.entity.*;
+import com.aisamrat.examhub.enums.AttemptStatus;
+import com.aisamrat.examhub.enums.Difficulty;
+import com.aisamrat.examhub.enums.EvaluationStatus;
+import com.aisamrat.examhub.enums.ProctoringMode;
+import com.aisamrat.examhub.repository.*;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -21,6 +26,8 @@ import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class CodeExecutionService {
@@ -68,6 +75,30 @@ public class CodeExecutionService {
     private EmployeeRepository employeeRepository;
     private UserRepository userRepository;
     private ObjectMapper objectMapper = new ObjectMapper();
+
+    private volatile boolean codingExamOpen = true;
+
+    public boolean isCodingExamOpen() {
+        return codingExamOpen;
+    }
+
+    public void setCodingExamOpen(boolean codingExamOpen) {
+        this.codingExamOpen = codingExamOpen;
+    }
+
+    @Autowired(required = false)
+    private ProctoringSnapshotService proctoringSnapshotService;
+
+    @Autowired(required = false)
+    private ExaminationRepository examinationRepository;
+    @Autowired(required = false)
+    private ExaminationAttemptRepository attemptRepository;
+    @Autowired(required = false)
+    private AttemptQuestionRepository attemptQuestionRepository;
+    @Autowired(required = false)
+    private QuestionRepository questionRepository;
+    @Autowired(required = false)
+    private SubmissionRepository submissionRepository;
 
     public CodeExecutionService() {
         initProblemCatalog();
@@ -416,6 +447,533 @@ public class CodeExecutionService {
 
     public void deleteCustomProblem(Long id) {
         codingProblemRepository.deleteById(id);
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public Map<String, Object> startCodingAssessment(String username) {
+        if (!codingExamOpen) {
+            throw new IllegalStateException("Coding assessment has been ended by the Administrator.");
+        }
+        if (userRepository == null || employeeRepository == null || examinationRepository == null || attemptRepository == null) {
+            return Map.of("attemptUuid", UUID.randomUUID().toString(), "codingExamOpen", true);
+        }
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("User not found: " + username));
+        Employee employee = employeeRepository.findByUserId(user.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Employee profile not found: " + username));
+
+        List<CodingProblem> problems = getProblemsForUser(username, false);
+        int qCount = problems.isEmpty() ? problemCatalog.size() : problems.size();
+
+        Examination exam = examinationRepository.findByCode("CODING-ASSESSMENT").orElseGet(() -> {
+            Examination created = new Examination();
+            created.setCode("CODING-ASSESSMENT");
+            created.setTitle("Programming & Coding Assessment");
+            created.setSubject("Coding Assessment");
+            created.setSetName("A");
+            created.setDurationMinutes(60);
+            created.setTotalQuestions(qCount);
+            created.setMarksPerQuestion(10.0);
+            created.setTotalMarks(qCount * 10.0);
+            created.setPassingPercentage(60.0);
+            created.setProctoringMode(ProctoringMode.CALIBRATED);
+            created.setExamType("CODING");
+            created.setActive(false);
+            return examinationRepository.save(created);
+        });
+
+        // Reuse existing IN_PROGRESS coding attempt if present
+        List<ExaminationAttempt> existing = attemptRepository.findByEmployeeIdOrderByCreatedAtDesc(employee.getId());
+        for (ExaminationAttempt a : existing) {
+            if (a.getExamination() != null && "CODING-ASSESSMENT".equals(a.getExamination().getCode())
+                    && a.getStatus() == AttemptStatus.IN_PROGRESS) {
+                return Map.of("attemptUuid", a.getAttemptUuid(), "codingExamOpen", true);
+            }
+        }
+
+        Instant now = Instant.now();
+        ExaminationAttempt attempt = new ExaminationAttempt();
+        attempt.setAttemptUuid(UUID.randomUUID().toString());
+        attempt.setExamination(exam);
+        attempt.setEmployee(employee);
+        attempt.setAssignedSet("A");
+        attempt.setStatus(AttemptStatus.IN_PROGRESS);
+        attempt.setStartedAt(now);
+        attempt.setExpectedEndTime(now.plusSeconds(3600));
+        attempt.setIntegrityScore(100.0);
+        attempt = attemptRepository.save(attempt);
+
+        return Map.of("attemptUuid", attempt.getAttemptUuid(), "codingExamOpen", true);
+    }
+
+    /**
+     * Finalizes a candidate's Coding Assessment session, persisting an ExaminationAttempt,
+     * AttemptQuestions (with the candidate's actual submitted/draft source code), and Submission
+     * so it appears in Admin Answer-Sheet Review & Inspect & Verify.
+     */
+    @SuppressWarnings("unchecked")
+    @org.springframework.transaction.annotation.Transactional
+    public Map<String, Object> finalizeCodingAssessment(String username, Map<String, Object> payload) {
+        if (userRepository == null || employeeRepository == null || examinationRepository == null
+                || attemptRepository == null || attemptQuestionRepository == null
+                || questionRepository == null || submissionRepository == null) {
+            throw new IllegalStateException("Persistence repositories unavailable.");
+        }
+
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("User not found: " + username));
+        Employee employee = employeeRepository.findByUserId(user.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Employee profile not found for: " + username));
+
+        int elapsedSeconds = payload != null && payload.get("elapsedSeconds") instanceof Number n
+                ? Math.max(1, n.intValue())
+                : 60;
+        int warningCount = payload != null && payload.get("warningCount") instanceof Number n
+                ? Math.max(0, n.intValue())
+                : 0;
+        String terminationReason = payload != null && payload.get("terminationReason") != null
+                ? payload.get("terminationReason").toString()
+                : "Coding assessment completed.";
+        Map<String, String> drafts = payload != null && payload.get("drafts") instanceof Map<?, ?> rawDrafts
+                ? (Map<String, String>) rawDrafts
+                : Map.of();
+
+        List<CodingProblem> problemsList = getProblemsForUser(username, false);
+        final List<CodingProblem> problems = problemsList.isEmpty()
+                ? new ArrayList<>(problemCatalog.values())
+                : problemsList;
+
+        final double marksPerProblem = 10.0;
+        final double maxScore = problems.size() * marksPerProblem;
+
+        Examination exam = examinationRepository.findByCode("CODING-ASSESSMENT").orElseGet(() -> {
+            Examination created = new Examination();
+            created.setCode("CODING-ASSESSMENT");
+            created.setTitle("Programming & Coding Assessment");
+            created.setSubject("Coding Assessment");
+            created.setSetName("A");
+            created.setDurationMinutes(60);
+            created.setTotalQuestions(problems.size());
+            created.setMarksPerQuestion(marksPerProblem);
+            created.setTotalMarks(maxScore);
+            created.setPassingPercentage(60.0);
+            created.setProctoringMode(ProctoringMode.CALIBRATED);
+            created.setExamType("CODING");
+            created.setActive(false); // Listed via /coding/problems card in My Assessments
+            return examinationRepository.save(created);
+        });
+
+        Instant now = Instant.now();
+        String requestedAttemptUuid = payload != null && payload.get("attemptUuid") != null
+                ? payload.get("attemptUuid").toString()
+                : null;
+        ExaminationAttempt attempt = null;
+        if (requestedAttemptUuid != null && !requestedAttemptUuid.isBlank()) {
+            attempt = attemptRepository.findByEmployeeIdOrderByCreatedAtDesc(employee.getId()).stream()
+                    .filter(a -> requestedAttemptUuid.equals(a.getAttemptUuid()))
+                    .findFirst()
+                    .orElse(null);
+        }
+        if (attempt == null) {
+            attempt = new ExaminationAttempt();
+            attempt.setAttemptUuid(UUID.randomUUID().toString());
+            attempt.setExamination(exam);
+            attempt.setEmployee(employee);
+            attempt.setAssignedSet("A");
+            attempt.setStartedAt(now.minusSeconds(elapsedSeconds));
+            attempt.setExpectedEndTime(attempt.getStartedAt().plusSeconds(3600));
+        }
+        attempt.setStatus(warningCount >= 3 ? AttemptStatus.TERMINATED_VIOLATION : AttemptStatus.SUBMITTED);
+        attempt.setSubmittedAt(now);
+        attempt.setDurationSecondsTaken((long) elapsedSeconds);
+        attempt.setTabSwitchViolations(warningCount);
+        attempt.setFullscreenExitViolations(0);
+        attempt.setIntegrityScore(Math.max(0.0, 100.0 - warningCount * 15.0));
+        attempt = attemptRepository.save(attempt);
+        if (proctoringSnapshotService != null) {
+            proctoringSnapshotService.removeSnapshot(attempt.getAttemptUuid());
+        }
+
+        List<CodingSubmissionRecord> history = submissionHistory.getOrDefault(username, List.of());
+
+        double totalScore = 0.0;
+        int answeredCount = 0;
+        List<AttemptQuestion> attemptQuestions = new ArrayList<>();
+
+        for (int i = 0; i < problems.size(); i++) {
+            CodingProblem p = problems.get(i);
+            String qCode = "CODE-" + p.id();
+            if (qCode.length() > 50) qCode = qCode.substring(0, 50);
+            final String finalQCode = qCode;
+
+            Question question = questionRepository.findByQuestionCode(finalQCode).orElseGet(() -> {
+                Question q = new Question();
+                q.setQuestionCode(finalQCode);
+                q.setSubject("Coding Assessment");
+                q.setSetName("A");
+                q.setDifficulty(mapDifficultyEnum(p.difficulty()));
+                q.setTopic(p.category() != null ? p.category() : "Coding");
+                q.setQuestionText(p.title() + "\n\n" + p.description());
+                q.setOptionA("Input: " + p.inputFormat());
+                q.setOptionB("Output: " + p.outputFormat());
+                q.setOptionC("-");
+                q.setOptionD("-");
+                q.setCorrectOption("A");
+                q.setMarks(marksPerProblem);
+                q.setQuestionType("CODING");
+                return questionRepository.save(q);
+            });
+
+            // Find latest submission for this problem
+            CodingSubmissionRecord latestRec = history.stream()
+                    .filter(r -> p.id().equals(r.problemId()))
+                    .findFirst()
+                    .orElse(null);
+
+            String studentAnswer = null;
+            boolean isCorrect = false;
+            double marksAwarded = 0.0;
+
+            if (latestRec != null) {
+                answeredCount++;
+                isCorrect = "ACCEPTED".equalsIgnoreCase(latestRec.verdict());
+                if (latestRec.totalTestCases() > 0) {
+                    marksAwarded = Math.round((marksPerProblem * latestRec.passedTestCases() / latestRec.totalTestCases()) * 10.0) / 10.0;
+                }
+                studentAnswer = "Language: " + latestRec.language()
+                        + " | Verdict: " + latestRec.verdict()
+                        + " (" + latestRec.passedTestCases() + "/" + latestRec.totalTestCases() + " test cases passed"
+                        + " • " + latestRec.executionTimeMs() + "ms)\n\n"
+                        + latestRec.code();
+            } else {
+                // Check if candidate typed draft code without clicking Submit
+                for (String lang : List.of("PYTHON", "JAVA", "C", "CPP")) {
+                    String draft = drafts.get(p.id() + "::" + lang);
+                    String starter = p.starterCode() != null ? p.starterCode().getOrDefault(lang, "") : "";
+                    if (draft != null && !draft.isBlank() && !draft.trim().equals(starter.trim())) {
+                        answeredCount++;
+                        studentAnswer = "Language: " + ("CPP".equals(lang) ? "C++" : lang)
+                                + " | Status: Saved Draft (Not Submitted)\n\n"
+                                + draft;
+                        break;
+                    }
+                }
+            }
+
+            totalScore += marksAwarded;
+
+            AttemptQuestion aq = new AttemptQuestion();
+            aq.setAttempt(attempt);
+            aq.setQuestion(question);
+            aq.setDisplayOrder(i + 1);
+            aq.setOptionAText(p.inputFormat() != null ? p.inputFormat() : "");
+            aq.setOptionBText(p.outputFormat() != null ? p.outputFormat() : "");
+            aq.setOptionCText("");
+            aq.setOptionDText("");
+            aq.setCorrectOptionDisplay("-");
+            aq.setSelectedOption(null);
+            aq.setTextResponse(studentAnswer);
+            aq.setVisited(studentAnswer != null);
+            aq.setCorrect(isCorrect);
+            aq.setMarksAwarded(marksAwarded);
+            attemptQuestions.add(aq);
+        }
+
+        attemptQuestionRepository.saveAll(attemptQuestions);
+
+        double percentage = maxScore > 0 ? Math.round((totalScore * 1000.0 / maxScore)) / 10.0 : 0.0;
+        boolean passed = percentage >= 60.0;
+
+        attempt.setMarksAwarded(totalScore);
+        attempt.setPercentage(percentage);
+        attempt.setPassed(passed);
+        attempt.setAnsweredCount(answeredCount);
+        attemptRepository.save(attempt);
+
+        Submission submission = new Submission();
+        submission.setAttempt(attempt);
+        submission.setEmployee(employee);
+        submission.setSubject("Coding Assessment");
+        submission.setSetName("A");
+        submission.setOriginalScore(totalScore);
+        submission.setFinalScore(totalScore);
+        submission.setMaxScore(maxScore);
+        submission.setPercentage(percentage);
+        submission.setEvaluationStatus(EvaluationStatus.APPROVED);
+        submission.setReviewedBy("Coding Auto-Judge Sandbox");
+        submission.setReviewedAt(now);
+        submission.setRemarks(terminationReason);
+        submission = submissionRepository.save(submission);
+
+        return Map.of(
+                "success", true,
+                "submissionId", submission.getId(),
+                "totalScore", totalScore,
+                "maxScore", maxScore,
+                "percentage", percentage,
+                "passed", passed
+        );
+    }
+
+    private Difficulty mapDifficultyEnum(String diff) {
+        if ("ADVANCED".equalsIgnoreCase(diff)) return Difficulty.ADVANCED;
+        if ("INTERMEDIATE".equalsIgnoreCase(diff)) return Difficulty.INTERMEDIATE;
+        return Difficulty.BEGINNER;
+    }
+
+    /**
+     * Parses one or more coding questions (with test cases and expected outputs) from an uploaded PDF/TXT file.
+     */
+    public List<Map<String, Object>> parseCodingProblemsFromPdf(MultipartFile file) throws Exception {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("Please select a non-empty PDF or text file.");
+        }
+        String text;
+        String fname = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase() : "";
+        if (fname.endsWith(".txt") || fname.endsWith(".md")) {
+            text = new String(file.getBytes(), StandardCharsets.UTF_8);
+        } else {
+            try (PDDocument doc = Loader.loadPDF(file.getBytes())) {
+                PDFTextStripper stripper = new PDFTextStripper();
+                text = stripper.getText(doc);
+            }
+        }
+        List<Map<String, Object>> parsed = parseCodingProblemsFromText(text);
+        if (parsed.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Could not detect coding questions with Expected Output in the PDF. Ensure each question has a Title/Question header, Description, Input, and Expected Output.");
+        }
+        return parsed;
+    }
+
+    /**
+     * Parses and immediately saves & assigns all coding questions from an uploaded PDF/TXT file.
+     */
+    public Map<String, Object> importCodingProblemsFromPdf(MultipartFile file, String assignedEmployeeIds) throws Exception {
+        List<Map<String, Object>> parsed = parseCodingProblemsFromPdf(file);
+        String targetAssign = (assignedEmployeeIds != null && !assignedEmployeeIds.isBlank())
+                ? assignedEmployeeIds.trim()
+                : "ALL";
+        List<Map<String, Object>> created = new ArrayList<>();
+        for (Map<String, Object> item : parsed) {
+            Map<String, Object> payload = new LinkedHashMap<>(item);
+            payload.put("assignedEmployeeIds", targetAssign);
+            created.add(createCustomProblem(payload));
+        }
+        return Map.of(
+                "success", true,
+                "importedCount", created.size(),
+                "problems", created,
+                "message", "Successfully imported and assigned " + created.size() + " coding question(s) from PDF."
+        );
+    }
+
+    private List<Map<String, Object>> parseCodingProblemsFromText(String rawText) {
+        if (rawText == null || rawText.isBlank()) return List.of();
+        String normalized = rawText.replace("\r\n", "\n").replace("\r", "\n");
+        String[] lines = normalized.split("\n");
+
+        Pattern qHeaderPattern = Pattern.compile(
+                "^(?:Question|Problem|Q)\\s*#?\\s*(\\d+)\\s*[:.\\-)]\\s*(.*)$",
+                Pattern.CASE_INSENSITIVE
+        );
+        Pattern tcHeaderPattern = Pattern.compile(
+                "^(?:Test\\s*Case|Sample\\s*(?:Test\\s*)?Case|Hidden\\s*(?:Test\\s*)?Case|Example)\\s*#?\\s*(\\d*)\\s*(?:\\(([^)]*)\\))?\\s*[:.\\-]?\\s*(.*)$",
+                Pattern.CASE_INSENSITIVE
+        );
+
+        List<List<String>> blocks = new ArrayList<>();
+        List<String> currentBlock = new ArrayList<>();
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.matches("^={3,}.*$")) {
+                if (!currentBlock.isEmpty()) {
+                    blocks.add(currentBlock);
+                    currentBlock = new ArrayList<>();
+                }
+                continue;
+            }
+            if (qHeaderPattern.matcher(trimmed).matches() && !currentBlock.isEmpty()) {
+                blocks.add(currentBlock);
+                currentBlock = new ArrayList<>();
+            }
+            currentBlock.add(line);
+        }
+        if (!currentBlock.isEmpty()) {
+            blocks.add(currentBlock);
+        }
+
+        List<Map<String, Object>> results = new ArrayList<>();
+        for (List<String> block : blocks) {
+            String title = "";
+            String difficulty = "BEGINNER";
+            String category = "Coding Assessment";
+            StringBuilder desc = new StringBuilder();
+            StringBuilder inputFmt = new StringBuilder();
+            StringBuilder outputFmt = new StringBuilder();
+            List<String> constraints = new ArrayList<>();
+            List<Map<String, Object>> testCases = new ArrayList<>();
+
+            String section = "DESC"; // DESC, INPUT_FMT, OUTPUT_FMT, CONSTRAINTS, TC_INPUT, TC_OUTPUT
+            String tcName = null;
+            boolean tcHidden = false;
+            StringBuilder tcInput = new StringBuilder();
+            StringBuilder tcOutput = new StringBuilder();
+
+            for (String rawLine : block) {
+                String trimmed = rawLine.trim();
+                if (trimmed.isEmpty()) {
+                    if ("TC_INPUT".equals(section) && tcInput.length() > 0) tcInput.append("\n");
+                    else if ("TC_OUTPUT".equals(section) && tcOutput.length() > 0) tcOutput.append("\n");
+                    continue;
+                }
+
+                Matcher qm = qHeaderPattern.matcher(trimmed);
+                if (qm.matches() && title.isEmpty()) {
+                    String rest = qm.group(2).trim();
+                    if (!rest.isEmpty()) title = rest;
+                    continue;
+                }
+
+                String lower = trimmed.toLowerCase();
+                if (lower.startsWith("title:")) {
+                    title = trimmed.substring("title:".length()).trim();
+                    continue;
+                }
+                if (lower.startsWith("difficulty:")) {
+                    difficulty = normalizeDifficulty(trimmed.substring("difficulty:".length()).trim());
+                    continue;
+                }
+                if (lower.startsWith("category:") || lower.startsWith("topic:")) {
+                    category = trimmed.substring(trimmed.indexOf(':') + 1).trim();
+                    continue;
+                }
+                if (lower.startsWith("description:") || lower.startsWith("problem statement:")) {
+                    section = "DESC";
+                    String rest = trimmed.substring(trimmed.indexOf(':') + 1).trim();
+                    if (!rest.isEmpty()) desc.append(rest).append(" ");
+                    continue;
+                }
+                if (lower.startsWith("input format:")) {
+                    section = "INPUT_FMT";
+                    String rest = trimmed.substring("input format:".length()).trim();
+                    if (!rest.isEmpty()) inputFmt.append(rest);
+                    continue;
+                }
+                if (lower.startsWith("output format:")) {
+                    section = "OUTPUT_FMT";
+                    String rest = trimmed.substring("output format:".length()).trim();
+                    if (!rest.isEmpty()) outputFmt.append(rest);
+                    continue;
+                }
+                if (lower.startsWith("constraints:")) {
+                    section = "CONSTRAINTS";
+                    String rest = trimmed.substring("constraints:".length()).trim();
+                    if (!rest.isEmpty()) constraints.add(rest);
+                    continue;
+                }
+
+                Matcher tcm = tcHeaderPattern.matcher(trimmed);
+                if (tcm.matches()) {
+                    if (tcName != null && tcOutput.toString().trim().length() > 0) {
+                        testCases.add(Map.of(
+                                "name", tcName,
+                                "input", tcInput.toString().trim(),
+                                "expectedOutput", tcOutput.toString().trim(),
+                                "isHidden", tcHidden
+                        ));
+                    }
+                    tcInput.setLength(0);
+                    tcOutput.setLength(0);
+                    String num = tcm.group(1) != null && !tcm.group(1).isEmpty() ? tcm.group(1) : String.valueOf(testCases.size() + 1);
+                    tcHidden = lower.contains("hidden");
+                    tcName = (tcHidden ? "Hidden Case " : "Sample Case ") + num;
+                    section = "TC_WAIT";
+                    continue;
+                }
+
+                if (lower.startsWith("input:") || lower.startsWith("stdin:")) {
+                    section = "TC_INPUT";
+                    String rest = trimmed.substring(trimmed.indexOf(':') + 1).trim();
+                    if (!rest.isEmpty()) {
+                        if (tcInput.length() > 0) tcInput.append("\n");
+                        tcInput.append(rest);
+                    }
+                    continue;
+                }
+                if (lower.startsWith("expected output:") || lower.startsWith("output:") || lower.startsWith("stdout:")) {
+                    if (tcName == null) {
+                        tcName = "Sample Case " + (testCases.size() + 1);
+                        tcHidden = false;
+                    }
+                    section = "TC_OUTPUT";
+                    String rest = trimmed.substring(trimmed.indexOf(':') + 1).trim();
+                    if (!rest.isEmpty()) {
+                        if (tcOutput.length() > 0) tcOutput.append("\n");
+                        tcOutput.append(rest);
+                    }
+                    continue;
+                }
+                if (lower.startsWith("hidden:")) {
+                    tcHidden = lower.contains("true") || lower.contains("yes");
+                    continue;
+                }
+
+                switch (section) {
+                    case "INPUT_FMT" -> {
+                        if (inputFmt.length() > 0) inputFmt.append(" ");
+                        inputFmt.append(trimmed);
+                    }
+                    case "OUTPUT_FMT" -> {
+                        if (outputFmt.length() > 0) outputFmt.append(" ");
+                        outputFmt.append(trimmed);
+                    }
+                    case "CONSTRAINTS" -> constraints.add(trimmed.replaceFirst("^[•\\-*]\\s*", ""));
+                    case "TC_INPUT" -> {
+                        if (tcInput.length() > 0) tcInput.append("\n");
+                        tcInput.append(trimmed);
+                    }
+                    case "TC_OUTPUT" -> {
+                        if (tcOutput.length() > 0) tcOutput.append("\n");
+                        tcOutput.append(trimmed);
+                    }
+                    default -> {
+                        if (desc.length() > 0) desc.append(" ");
+                        desc.append(trimmed);
+                    }
+                }
+            }
+
+            if (tcName != null && tcOutput.toString().trim().length() > 0) {
+                testCases.add(Map.of(
+                        "name", tcName,
+                        "input", tcInput.toString().trim(),
+                        "expectedOutput", tcOutput.toString().trim(),
+                        "isHidden", tcHidden
+                ));
+            }
+
+            if (!title.isEmpty() && !testCases.isEmpty()) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("title", title);
+                item.put("difficulty", difficulty);
+                item.put("category", category);
+                item.put("description", desc.length() > 0 ? desc.toString().trim() : title);
+                item.put("inputFormat", inputFmt.length() > 0 ? inputFmt.toString().trim() : "Standard Input (stdin)");
+                item.put("outputFormat", outputFmt.length() > 0 ? outputFmt.toString().trim() : "Standard Output (stdout)");
+                item.put("constraints", constraints.isEmpty() ? List.of("1 <= N <= 10^5", "Time Limit: 5 seconds") : constraints);
+                item.put("testCases", testCases);
+                results.add(item);
+            }
+        }
+        return results;
+    }
+
+    private String normalizeDifficulty(String raw) {
+        String u = raw.toUpperCase();
+        if (u.contains("HARD") || u.contains("ADV")) return "ADVANCED";
+        if (u.contains("INTER") || u.contains("MED")) return "INTERMEDIATE";
+        return "BEGINNER";
     }
 
     private Long resolveEmployeeId(String username) {

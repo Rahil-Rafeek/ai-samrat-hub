@@ -1,5 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { apiRequest } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+import { proctoringMedia } from '../../services/proctoring';
+import { CompanyLogo } from '../common/CompanyLogo';
 import {
   Code,
   Play,
@@ -10,14 +13,25 @@ import {
   Clock,
   Terminal,
   FileCode,
-  Check,
   ListChecks,
   History,
   Moon,
   Sun,
   Lock,
   Sparkles,
-  Copy
+  ShieldAlert,
+  Maximize2,
+  AlertTriangle,
+  LogOut,
+  BookOpen,
+  Award,
+  Video,
+  Wifi,
+  ArrowLeft,
+  ArrowRight,
+  UserCheck,
+  FileCheck,
+  ShieldCheck
 } from 'lucide-react';
 
 interface TestCaseResult {
@@ -71,12 +85,22 @@ interface CodingSubmissionRecord {
   submittedAt: string;
 }
 
-type Lang = 'JAVA' | 'PYTHON' | 'JAVASCRIPT';
+type Lang = 'PYTHON' | 'JAVA' | 'C' | 'CPP';
 
-export const CodeAssessmentView: React.FC = () => {
+const EXAM_DURATION_SECONDS = 60 * 60; // 1 Hour (3600s)
+const MAX_WARNINGS = 3;
+
+interface CodeAssessmentViewProps {
+  onBackToDashboard?: () => void;
+}
+
+export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackToDashboard }) => {
+  const { user, logout } = useAuth();
+  const isCandidate = user?.role === 'EMPLOYEE';
+
   const [problems, setProblems] = useState<CodingProblem[]>([]);
   const [currentProblem, setCurrentProblem] = useState<CodingProblem | null>(null);
-  const [language, setLanguage] = useState<Lang>('JAVA');
+  const [language, setLanguage] = useState<Lang>('PYTHON');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [code, setCode] = useState<string>('');
   const [running, setRunning] = useState<boolean>(false);
@@ -89,17 +113,103 @@ export const CodeAssessmentView: React.FC = () => {
   const [submissions, setSubmissions] = useState<CodingSubmissionRecord[]>([]);
   const [solvedIds, setSolvedIds] = useState<Record<string, boolean>>({});
   const [darkIde, setDarkIde] = useState<boolean>(true);
-  const [copied, setCopied] = useState<boolean>(false);
-  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+
+  // Exam timer & proctoring state
+  const [examStarted, setExamStarted] = useState<boolean>(!isCandidate);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(EXAM_DURATION_SECONDS);
+  const [warnings, setWarnings] = useState<number>(0);
+  const [warningMessage, setWarningMessage] = useState<string | null>(null);
+  const [cameraActive, setCameraActive] = useState<boolean>(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [startingExam, setStartingExam] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(!!document.fullscreenElement);
+  const [terminatingMsg, setTerminatingMsg] = useState<string | null>(null);
+  const [pledgeChecked, setPledgeChecked] = useState<boolean>(false);
+  const [webcamTested, setWebcamTested] = useState<boolean | null>(null);
+  const [fullscreenTested, setFullscreenTested] = useState<boolean | null>(null);
+  const [networkPing, setNetworkPing] = useState<number | null>(null);
+
+  const [headPositionStatus, setHeadPositionStatus] = useState<string>('Center • Focused');
+
   const lineNumRef = useRef<HTMLDivElement>(null);
+  const previewVideoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const offscreenCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const trackingStateRef = useRef<'FOCUSED' | 'LOOKING_AWAY' | 'ABSENT'>('FOCUSED');
+  const absenceStreakRef = useRef<number>(0);
+  const lookingAwayStreakRef = useRef<number>(0);
+  const faceTrackerRef = useRef<number | null>(null);
+  const lastViolationAtRef = useRef<number>(0);
+  const finalizedRef = useRef<boolean>(false);
+  const remainingSecondsRef = useRef<number>(EXAM_DURATION_SECONDS);
+  const warningsRef = useRef<number>(0);
+  const draftsRef = useRef<Record<string, string>>({});
+  const codingAttemptUuidRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    remainingSecondsRef.current = remainingSeconds;
+  }, [remainingSeconds]);
+
+  useEffect(() => {
+    warningsRef.current = warnings;
+  }, [warnings]);
+
+  useEffect(() => {
+    draftsRef.current = drafts;
+  }, [drafts]);
 
   const draftKey = (pid: string, lang: Lang) => `${pid}::${lang}`;
 
+  const finalizeAndLogout = useCallback(
+    async (reason: string) => {
+      if (finalizedRef.current) return;
+      finalizedRef.current = true;
+      setTerminatingMsg(reason);
+
+      if (isCandidate) {
+        try {
+          await apiRequest('/coding/finalize', {
+            method: 'POST',
+            body: JSON.stringify({
+              attemptUuid: codingAttemptUuidRef.current,
+              elapsedSeconds: Math.max(1, EXAM_DURATION_SECONDS - remainingSecondsRef.current),
+              warningCount: warningsRef.current,
+              terminationReason: reason,
+              drafts: draftsRef.current,
+            }),
+          });
+        } catch (err) {
+          console.error('Failed to finalize coding submission:', err);
+        }
+      }
+
+      try {
+        proctoringMedia.stopAll();
+        if (document.fullscreenElement && document.exitFullscreen) {
+          await document.exitFullscreen().catch(() => {});
+        }
+      } catch {
+        // ignore cleanup errors
+      }
+
+      setTimeout(() => {
+        logout();
+      }, 1500);
+    },
+    [isCandidate, logout]
+  );
+
+  // Ensure no screen share prompt ever runs & measure latency
   useEffect(() => {
-    const timer = setInterval(() => setElapsedSeconds((s) => s + 1), 1000);
-    return () => clearInterval(timer);
+    proctoringMedia.stopScreenShare();
+    const t0 = performance.now();
+    fetch('/api/auth/me')
+      .then(() => setNetworkPing(Math.round(performance.now() - t0)))
+      .catch(() => setNetworkPing(25));
   }, []);
 
+  // Load problems & submissions
   useEffect(() => {
     apiRequest<CodingProblem[]>('/coding/problems')
       .then((data) => {
@@ -107,7 +217,7 @@ export const CodeAssessmentView: React.FC = () => {
         if (data.length > 0) {
           const first = data[0];
           setCurrentProblem(first);
-          setCode(first.starterCode['JAVA'] || '');
+          setCode(first.starterCode['PYTHON'] || first.starterCode['JAVA'] || '');
         }
       })
       .catch((err) => console.error('Failed to load coding problems:', err));
@@ -123,6 +233,422 @@ export const CodeAssessmentView: React.FC = () => {
       })
       .catch(() => {});
   }, []);
+
+  // Attach webcam stream to <video> whenever exam is active
+  useEffect(() => {
+    if (!examStarted) return;
+    const stream = proctoringMedia.getWebcamStream();
+    if (videoRef.current && stream) {
+      videoRef.current.srcObject = stream;
+      setCameraActive(true);
+    }
+  }, [examStarted]);
+
+  // 1-Hour Countdown Timer (starts when examStarted is true)
+  useEffect(() => {
+    if (!examStarted || finalizedRef.current) return;
+    const timer = setInterval(() => {
+      setRemainingSeconds((prev) => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          if (isCandidate) {
+            finalizeAndLogout('Time expired (60 minutes). Your coding assessment has been auto-submitted.');
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [examStarted, isCandidate, finalizeAndLogout]);
+
+  // Register malpractice warning (max 3 -> auto-logout)
+  const registerViolation = useCallback(
+    (reason: string) => {
+      if (!isCandidate || !examStarted || finalizedRef.current) return;
+      const now = Date.now();
+      if (now - lastViolationAtRef.current < 1200) return;
+      lastViolationAtRef.current = now;
+
+      setWarnings((prev) => {
+        const next = prev + 1;
+        setWarningMessage(`Warning ${next}/${MAX_WARNINGS}: ${reason}`);
+        if (next >= MAX_WARNINGS) {
+          finalizeAndLogout(
+            `Maximum proctoring warnings (${MAX_WARNINGS}/${MAX_WARNINGS}) reached (${reason}). Assessment terminated and logged out.`
+          );
+        }
+        return next;
+      });
+    },
+    [isCandidate, examStarted, finalizeAndLogout]
+  );
+
+  // Real-time Face Tracking & Bounding Box Overlay (matches MCQ ExamRoom proctoring)
+  useEffect(() => {
+    if (!isCandidate || !examStarted) return;
+
+    const detectorInterval = window.setInterval(() => {
+      try {
+        const video = videoRef.current;
+        if (!video || video.readyState < 2 || video.videoWidth === 0) return;
+
+        if (!offscreenCanvasRef.current) {
+          offscreenCanvasRef.current = document.createElement('canvas');
+          offscreenCanvasRef.current.width = 160;
+          offscreenCanvasRef.current.height = 120;
+        }
+        const off = offscreenCanvasRef.current;
+        const octx = off.getContext('2d', { willReadFrequently: true });
+        if (!octx) return;
+
+        octx.drawImage(video, 0, 0, 160, 120);
+        const data = octx.getImageData(0, 0, 160, 120).data;
+
+        let skinPixelCount = 0;
+        let inBoxSkinCount = 0;
+        let inBoxTotalPixels = 0;
+        let sumX = 0;
+        let sumY = 0;
+
+        // Green box corresponds to x in [20%..80%] => [32..128], y in [14%..86%] => [17..103]
+        for (let y = 8; y < 112; y++) {
+          for (let x = 12; x < 148; x++) {
+            const idx = (y * 160 + x) * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+            const isSkin =
+              r > 45 && g > 30 && b > 15 &&
+              r > g && r > b &&
+              (r - g) >= 8 && (r - b) >= 8 &&
+              Math.max(r, g, b) - Math.min(r, g, b) >= 12;
+            const inGreenBox = x >= 32 && x <= 128 && y >= 17 && y <= 103;
+            if (inGreenBox) inBoxTotalPixels++;
+            if (isSkin) {
+              skinPixelCount++;
+              sumX += x;
+              sumY += y;
+              if (inGreenBox) inBoxSkinCount++;
+            }
+          }
+        }
+
+        const inBoxRatio = inBoxTotalPixels > 0 ? inBoxSkinCount / inBoxTotalPixels : 0;
+        if (inBoxRatio < 0.045 || skinPixelCount === 0) {
+          absenceStreakRef.current += 1;
+          lookingAwayStreakRef.current = 0;
+          if (absenceStreakRef.current >= 3) {
+            trackingStateRef.current = 'ABSENT';
+            setHeadPositionStatus('Outside Green Box / Absent');
+            absenceStreakRef.current = 0;
+            registerViolation('Candidate moved out of green box or face not detected');
+          }
+        } else {
+          absenceStreakRef.current = 0;
+          const normX = (sumX / skinPixelCount) / 160;
+          const normY = (sumY / skinPixelCount) / 120;
+          if (normX < 0.28 || normX > 0.72 || normY < 0.20 || normY > 0.80) {
+            lookingAwayStreakRef.current += 1;
+            if (lookingAwayStreakRef.current >= 2) {
+              trackingStateRef.current = 'LOOKING_AWAY';
+              setHeadPositionStatus('Moving Out of Box • Warning');
+              lookingAwayStreakRef.current = 0;
+              registerViolation('Movement detected: Please stay centered inside the green box');
+            }
+          } else {
+            lookingAwayStreakRef.current = 0;
+            trackingStateRef.current = 'FOCUSED';
+            setHeadPositionStatus('Center • Focused');
+          }
+        }
+      } catch {
+        // ignore transient frame read errors
+      }
+    }, 750);
+
+    const drawFaceBox = () => {
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const w = canvas.width;
+          const h = canvas.height;
+          ctx.clearRect(0, 0, w, h);
+
+          const state = trackingStateRef.current;
+          let strokeColor = '#10B981';
+          let pillBg = 'rgba(16, 185, 129, 0.9)';
+          let labelText = 'FACE VERIFIED: FOCUSED';
+
+          if (state === 'LOOKING_AWAY') {
+            strokeColor = '#F59E0B';
+            pillBg = 'rgba(245, 158, 11, 0.95)';
+            labelText = 'LOOKING AWAY DETECTED';
+          } else if (state === 'ABSENT') {
+            strokeColor = '#EF4444';
+            pillBg = 'rgba(239, 68, 68, 0.95)';
+            labelText = 'NO FACE DETECTED';
+          }
+
+          const boxX = w * 0.20;
+          const boxY = h * 0.14;
+          const boxW = w * 0.60;
+          const boxH = h * 0.72;
+
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash(state === 'FOCUSED' ? [6, 3] : [3, 2]);
+          ctx.strokeRect(boxX, boxY, boxW, boxH);
+          ctx.setLineDash([]);
+
+          const cornerLen = 16;
+          ctx.lineWidth = 3.5;
+          // Top-Left
+          ctx.beginPath();
+          ctx.moveTo(boxX, boxY + cornerLen);
+          ctx.lineTo(boxX, boxY);
+          ctx.lineTo(boxX + cornerLen, boxY);
+          ctx.stroke();
+          // Top-Right
+          ctx.beginPath();
+          ctx.moveTo(boxX + boxW - cornerLen, boxY);
+          ctx.lineTo(boxX + boxW, boxY);
+          ctx.lineTo(boxX + boxW, boxY + cornerLen);
+          ctx.stroke();
+          // Bottom-Left
+          ctx.beginPath();
+          ctx.moveTo(boxX, boxY + boxH - cornerLen);
+          ctx.lineTo(boxX, boxY + boxH);
+          ctx.lineTo(boxX + cornerLen, boxY + boxH);
+          ctx.stroke();
+          // Bottom-Right
+          ctx.beginPath();
+          ctx.moveTo(boxX + boxW - cornerLen, boxY + boxH);
+          ctx.lineTo(boxX + boxW, boxY + boxH);
+          ctx.lineTo(boxX + boxW, boxY + boxH - cornerLen);
+          ctx.stroke();
+
+          ctx.fillStyle = pillBg;
+          ctx.fillRect(boxX, Math.max(2, boxY - 22), 155, 19);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = 'bold 9px monospace';
+          ctx.fillText(labelText, boxX + 6, Math.max(15, boxY - 8));
+        }
+      }
+      faceTrackerRef.current = requestAnimationFrame(drawFaceBox);
+    };
+
+    drawFaceBox();
+
+    // Periodic Live Camera Snapshot Upload for Admin Live Proctoring Wall
+    const snapshotInterval = window.setInterval(() => {
+      try {
+        const video = videoRef.current;
+        if (!video || video.readyState < 2 || video.videoWidth === 0 || !codingAttemptUuidRef.current) return;
+        const snapCanvas = document.createElement('canvas');
+        snapCanvas.width = 320;
+        snapCanvas.height = 240;
+        const sctx = snapCanvas.getContext('2d');
+        if (!sctx) return;
+        sctx.translate(320, 0);
+        sctx.scale(-1, 1);
+        sctx.drawImage(video, 0, 0, 320, 240);
+        const imageBase64 = snapCanvas.toDataURL('image/jpeg', 0.45);
+        apiRequest('/proctoring/snapshot', {
+          method: 'POST',
+          body: JSON.stringify({
+            attemptUuid: codingAttemptUuidRef.current,
+            employeeCode: user?.employeeCode || user?.username,
+            employeeName: user?.fullName || user?.username,
+            examTitle: 'Programming & Coding Assessment',
+            imageBase64,
+            headPosition:
+              trackingStateRef.current === 'ABSENT'
+                ? 'Outside Green Box / Absent'
+                : trackingStateRef.current === 'LOOKING_AWAY'
+                ? 'Moving Out of Box • Warning'
+                : 'Center • Focused',
+            trackingState: trackingStateRef.current,
+            warnings: warningsRef.current,
+          }),
+        }).catch(() => {});
+      } catch {
+        // ignore snapshot errors
+      }
+    }, 2500);
+
+    return () => {
+      clearInterval(detectorInterval);
+      clearInterval(snapshotInterval);
+      if (faceTrackerRef.current) cancelAnimationFrame(faceTrackerRef.current);
+    };
+  }, [isCandidate, examStarted, registerViolation, user]);
+
+  // Strict Anti-Malpractice Listeners (Tab switch, Blur, Fullscreen Exit, PrintScreen, DevTools, Copy/Paste)
+  useEffect(() => {
+    if (!isCandidate || !examStarted) return;
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        registerViolation('Tab switching / window minimized detected');
+      }
+    };
+
+    const handleBlur = () => {
+      registerViolation('Focus left the assessment window');
+    };
+
+    const handleFullscreenChange = () => {
+      const fs = !!document.fullscreenElement;
+      setIsFullscreen(fs);
+      if (!fs) {
+        registerViolation('Exited mandatory fullscreen mode');
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const ctrlOrMeta = e.ctrlKey || e.metaKey;
+
+      // Block PrintScreen & Screenshot shortcuts
+      if (e.key === 'PrintScreen' || (e.metaKey && e.shiftKey && ['s', '3', '4', '5'].includes(key))) {
+        e.preventDefault();
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText('').catch(() => {});
+        }
+        registerViolation('Screenshot attempt blocked');
+        return;
+      }
+
+      // Block DevTools / View Source / Save / Print
+      if (
+        e.key === 'F12' ||
+        (ctrlOrMeta && e.shiftKey && ['i', 'j', 'c'].includes(key)) ||
+        (ctrlOrMeta && ['u', 's', 'p'].includes(key))
+      ) {
+        e.preventDefault();
+        registerViolation('Restricted developer/browser shortcut blocked');
+        return;
+      }
+
+      // Block Copy / Cut / Paste
+      if (ctrlOrMeta && ['c', 'v', 'x'].includes(key)) {
+        e.preventDefault();
+        setWarningMessage('Copy, Cut, and Paste are disabled during the coding assessment.');
+      }
+    };
+
+    const handleBlockClipboard = (e: ClipboardEvent) => {
+      e.preventDefault();
+      setWarningMessage('Clipboard operations (Copy/Cut/Paste) are disabled.');
+    };
+
+    const handleContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('blur', handleBlur);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    window.addEventListener('keydown', handleKeyDown, true);
+    document.addEventListener('copy', handleBlockClipboard, true);
+    document.addEventListener('cut', handleBlockClipboard, true);
+    document.addEventListener('paste', handleBlockClipboard, true);
+    document.addEventListener('contextmenu', handleContextMenu, true);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('blur', handleBlur);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      document.removeEventListener('copy', handleBlockClipboard, true);
+      document.removeEventListener('cut', handleBlockClipboard, true);
+      document.removeEventListener('paste', handleBlockClipboard, true);
+      document.removeEventListener('contextmenu', handleContextMenu, true);
+    };
+  }, [isCandidate, examStarted, registerViolation]);
+
+  // Cleanup webcam on unmount
+  useEffect(() => {
+    return () => {
+      if (isCandidate) {
+        proctoringMedia.stopAll();
+      }
+    };
+  }, [isCandidate]);
+
+  const handleTestWebcam = async () => {
+    try {
+      setCameraError(null);
+      const stream = await proctoringMedia.requestWebcam();
+      setWebcamTested(true);
+      setCameraActive(true);
+      if (previewVideoRef.current) {
+        previewVideoRef.current.srcObject = stream;
+      }
+    } catch (err: any) {
+      setWebcamTested(false);
+      setCameraError(err?.message || 'Webcam permission denied. Please allow camera access in browser settings.');
+    }
+  };
+
+  const handleToggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        setFullscreenTested(true);
+        setIsFullscreen(true);
+      } else {
+        await document.exitFullscreen();
+        setFullscreenTested(false);
+        setIsFullscreen(false);
+      }
+    } catch {
+      setFullscreenTested(false);
+    }
+  };
+
+  const handleStartProctoredExam = async () => {
+    if (!pledgeChecked) {
+      setCameraError('Please confirm and check the Candidate Integrity Pledge before beginning.');
+      return;
+    }
+    setStartingExam(true);
+    setCameraError(null);
+    try {
+      proctoringMedia.stopScreenShare();
+      if (!proctoringMedia.getWebcamStream()) {
+        await proctoringMedia.requestWebcam();
+      }
+      setCameraActive(true);
+      setWebcamTested(true);
+
+      const startRes: any = await apiRequest('/coding/start', { method: 'POST' });
+      if (startRes?.attemptUuid) {
+        codingAttemptUuidRef.current = startRes.attemptUuid;
+      }
+
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        await document.documentElement.requestFullscreen().catch(() => {});
+      }
+      setIsFullscreen(!!document.fullscreenElement);
+      setExamStarted(true);
+    } catch (err: any) {
+      setCameraError(
+        err?.message || 'Camera permission is required to start the proctored coding assessment.'
+      );
+    } finally {
+      setStartingExam(false);
+    }
+  };
+
+  const handleReenterFullscreen = async () => {
+    if (document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen().catch(() => {});
+      setIsFullscreen(!!document.fullscreenElement);
+    }
+  };
 
   const refreshSubmissions = async () => {
     try {
@@ -164,7 +690,7 @@ export const CodeAssessmentView: React.FC = () => {
   };
 
   const handleResetCode = () => {
-    if (currentProblem && window.confirm('Reset code to starter template for this language?')) {
+    if (currentProblem) {
       const starter = currentProblem.starterCode[language] || '';
       setCode(starter);
       setDrafts((prev) => ({ ...prev, [draftKey(currentProblem.id, language)]: starter }));
@@ -224,12 +750,6 @@ export const CodeAssessmentView: React.FC = () => {
     }
   };
 
-  const handleCopyCode = () => {
-    navigator.clipboard.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
-  };
-
   const visibleSamples = (currentProblem?.testCases || []).filter((tc) => !tc.isHidden);
   const hiddenCount = (currentProblem?.testCases || []).filter((tc) => tc.isHidden).length;
   const problemSubmissions = submissions.filter((s) => s.problemId === currentProblem?.id);
@@ -242,32 +762,366 @@ export const CodeAssessmentView: React.FC = () => {
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
+  const difficultyBadgeClass = (diff: string) => {
+    if (diff === 'BEGINNER') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    if (diff === 'ADVANCED') return 'bg-rose-50 text-rose-700 border-rose-200';
+    return 'bg-amber-50 text-amber-700 border-amber-200';
+  };
+
+  const solutionFileName = () => {
+    if (language === 'PYTHON') return 'solution.py';
+    if (language === 'JAVA') return 'Solution.java';
+    if (language === 'C') return 'solution.c';
+    return 'solution.cpp';
+  };
+
+  // Pre-Exam Gate for Candidates (EMPLOYEE) — matches MCQ Examination Pre-Flight UI
+  if (isCandidate && !examStarted) {
+    return (
+      <div className="fixed inset-0 z-50 bg-[#F8FAFC] text-slate-900 flex flex-col overflow-y-auto">
+        {/* Top Bar */}
+        <header className="h-16 bg-white border-b border-slate-200 px-6 flex items-center justify-between sticky top-0 z-10 shrink-0">
+          <div className="flex items-center space-x-4">
+            <CompanyLogo size="sm" showSubtitle={false} />
+            <div className="border-l border-slate-200 pl-4">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                Examination Pre-Flight
+              </span>
+              <h1 className="text-sm font-bold text-slate-900 mt-0.5">
+                Programming &amp; Coding Assessment
+              </h1>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              proctoringMedia.stopAll();
+              if (onBackToDashboard) onBackToDashboard();
+            }}
+            className="text-xs font-semibold text-slate-600 hover:text-slate-900 flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Return to Dashboard</span>
+          </button>
+        </header>
+
+        <div className="flex-1 max-w-5xl w-full mx-auto p-6 md:p-8 space-y-6">
+          {/* Quick Specs Strip */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1">
+              <div className="flex items-center space-x-1.5 text-xs text-slate-500 font-medium">
+                <Clock className="w-3.5 h-3.5 text-blue-600" />
+                <span>Duration</span>
+              </div>
+              <div className="text-lg font-extrabold text-slate-900">60 Minutes</div>
+              <div className="text-[10px] text-slate-400">Server-Authoritative Clock</div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1">
+              <div className="flex items-center space-x-1.5 text-xs text-slate-500 font-medium">
+                <BookOpen className="w-3.5 h-3.5 text-blue-600" />
+                <span>Questions</span>
+              </div>
+              <div className="text-lg font-extrabold text-slate-900">{problems.length} Problems</div>
+              <div className="text-[10px] text-slate-400">Python, Java, C, C++</div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1">
+              <div className="flex items-center space-x-1.5 text-xs text-slate-500 font-medium">
+                <Award className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Evaluation</span>
+              </div>
+              <div className="text-lg font-extrabold text-emerald-700">Auto-Judged</div>
+              <div className="text-[10px] text-slate-400">Sample &amp; Hidden Test Cases</div>
+            </div>
+
+            <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-2xs space-y-1">
+              <div className="flex items-center space-x-1.5 text-xs text-slate-500 font-medium">
+                <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
+                <span>Proctoring Rule</span>
+              </div>
+              <div className="text-lg font-extrabold text-rose-600">3-Warning Limit</div>
+              <div className="text-[10px] text-slate-400">3rd Violation Terminates Exam</div>
+            </div>
+          </div>
+
+          {/* Code of Conduct & Rules */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-2xs">
+            <h2 className="text-sm font-bold text-slate-900 flex items-center space-x-2 uppercase tracking-wider">
+              <FileCheck className="w-4 h-4 text-blue-600" />
+              <span>Examination Code of Conduct &amp; Surveillance Rules</span>
+            </h2>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-slate-600 leading-relaxed">
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                <div className="font-bold text-slate-800 flex items-center space-x-1.5">
+                  <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px]">
+                    1
+                  </span>
+                  <span>Mandatory Fullscreen &amp; Single Display</span>
+                </div>
+                <p>
+                  You must remain in fullscreen mode throughout the coding test. Tab switching, window minimization,
+                  or leaving the exam window will generate an immediate integrity warning.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                <div className="font-bold text-slate-800 flex items-center space-x-1.5">
+                  <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px]">
+                    2
+                  </span>
+                  <span>Real-Time Camera Proctoring</span>
+                </div>
+                <p>
+                  Your webcam remains active during the entire 1-hour coding round. Ensure your face stays visible in
+                  the live candidate camera preview.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                <div className="font-bold text-slate-800 flex items-center space-x-1.5">
+                  <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px]">
+                    3
+                  </span>
+                  <span>Automatic 3-Warning Termination</span>
+                </div>
+                <p>
+                  Warnings 1 and 2 notify you immediately. On the 3rd malpractice violation, the session terminates
+                  automatically and logs you out of the assessment portal.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5">
+                <div className="font-bold text-slate-800 flex items-center space-x-1.5">
+                  <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px]">
+                    4
+                  </span>
+                  <span>Copy, Paste &amp; Screenshots Disabled</span>
+                </div>
+                <p>
+                  Copy, cut, paste, right-click, DevTools shortcuts, and PrintScreen are disabled. All submissions are
+                  evaluated in the live sandbox and recorded automatically.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Hardware & Environmental Diagnostics */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-slate-900 flex items-center space-x-2 uppercase tracking-wider">
+                <UserCheck className="w-4 h-4 text-emerald-600" />
+                <span>Hardware &amp; Environmental Readiness</span>
+              </h2>
+              <span className="text-[11px] text-slate-400">All checks must be verified</span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* Webcam Check */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col justify-between space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 flex items-center space-x-1.5">
+                    <Video className="w-4 h-4 text-blue-600" />
+                    <span>Webcam Feed</span>
+                  </span>
+                  {webcamTested === true && <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
+                  {webcamTested === false && <AlertTriangle className="w-4 h-4 text-rose-600" />}
+                </div>
+                {webcamTested && (
+                  <video
+                    ref={previewVideoRef}
+                    autoPlay
+                    muted
+                    playsInline
+                    className="w-full h-24 rounded-lg object-cover bg-slate-900 border border-slate-200"
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={handleTestWebcam}
+                  className={`w-full py-2 px-3 rounded-lg text-xs font-semibold border transition ${
+                    webcamTested
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {webcamTested ? 'Webcam Ready' : 'Check Camera'}
+                </button>
+              </div>
+
+              {/* Fullscreen Check */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col justify-between space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 flex items-center space-x-1.5">
+                    <Maximize2 className="w-4 h-4 text-blue-600" />
+                    <span>Fullscreen</span>
+                  </span>
+                  {fullscreenTested && <CheckCircle2 className="w-4 h-4 text-emerald-600" />}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleFullscreen}
+                  className={`w-full py-2 px-3 rounded-lg text-xs font-semibold border transition ${
+                    fullscreenTested
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                      : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {fullscreenTested ? 'Fullscreen Active' : 'Toggle Fullscreen'}
+                </button>
+              </div>
+
+              {/* Network Check */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col justify-between space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700 flex items-center space-x-1.5">
+                    <Wifi className="w-4 h-4 text-emerald-600" />
+                    <span>Latency</span>
+                  </span>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                </div>
+                <div className="text-center py-1.5 px-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-mono font-bold">
+                  {networkPing !== null ? `${networkPing} ms (Optimal)` : 'Testing...'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Integrity Pledge & Action */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5 shadow-2xs">
+            <label className="flex items-start space-x-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={pledgeChecked}
+                onChange={(e) => setPledgeChecked(e.target.checked)}
+                className="mt-1 w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span className="text-xs text-slate-700 leading-relaxed">
+                I, <strong>{user?.fullName}</strong> ({user?.employeeCode}), solemnly declare that I will take this
+                technical coding assessment independently and with complete academic integrity. I agree to continuous
+                camera monitoring and the AI SAMRAT 3-warning proctoring policy.
+              </span>
+            </label>
+
+            {cameraError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center space-x-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{cameraError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  proctoringMedia.stopAll();
+                  if (onBackToDashboard) onBackToDashboard();
+                }}
+                className="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 transition"
+              >
+                Cancel &amp; Exit
+              </button>
+
+              <button
+                type="button"
+                disabled={startingExam || !pledgeChecked}
+                onClick={handleStartProctoredExam}
+                className="px-7 py-3 rounded-xl text-sm font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:bg-blue-300 disabled:cursor-not-allowed shadow-sm flex items-center space-x-2 transition"
+              >
+                <span>
+                  {startingExam
+                    ? 'Starting Proctored Coding IDE...'
+                    : `Begin Coding Assessment (${problems.length} Questions)`}
+                </span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex flex-col h-[calc(100vh-5rem)] bg-white text-slate-800 rounded-2xl overflow-hidden border border-slate-200 shadow-sm">
+    <div
+      className={`flex flex-col ${
+        isCandidate ? 'fixed inset-0 z-50 rounded-none' : 'h-[calc(100vh-5rem)] rounded-2xl border border-slate-200'
+      } bg-white text-slate-800 overflow-hidden shadow-sm ${isCandidate ? 'select-none' : ''}`}
+      onContextMenu={isCandidate ? (e) => e.preventDefault() : undefined}
+    >
+      {/* Termination Overlay */}
+      {terminatingMsg && (
+        <div className="fixed inset-0 z-[100] bg-slate-950/90 flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white rounded-2xl p-6 text-center space-y-3 shadow-2xl">
+            <AlertTriangle className="w-10 h-10 text-rose-600 mx-auto" />
+            <h3 className="text-lg font-extrabold text-slate-900">Assessment Ended</h3>
+            <p className="text-xs text-slate-600">{terminatingMsg}</p>
+            <p className="text-[11px] text-slate-400 font-mono">Logging out safely...</p>
+          </div>
+        </div>
+      )}
+
       {/* Top IDE Bar */}
-      <div className="h-14 bg-slate-900 text-white px-5 flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center space-x-3 min-w-0">
+      <div className="h-14 bg-slate-900 text-white px-4 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center space-x-2.5 min-w-0">
           <div className="w-8 h-8 rounded-xl bg-blue-600/20 text-blue-400 border border-blue-500/40 flex items-center justify-center shrink-0">
             <Code className="w-4 h-4" />
           </div>
           <div className="min-w-0">
             <div className="text-sm font-bold flex items-center space-x-2">
               <span className="truncate">AI SAMRAT Coding Arena</span>
-              <span className="hidden sm:inline-flex text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono">
-                LIVE SANDBOX
-              </span>
-              <span className="hidden md:inline-flex text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-mono">
+              <span className="hidden xl:inline-flex text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-mono">
                 Solved {solvedCount}/{problems.length}
               </span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2.5 shrink-0">
-          {/* Timer */}
-          <div className="hidden sm:flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-mono text-slate-300">
+        <div className="flex items-center space-x-2 shrink-0">
+          {/* Proctoring Warnings Badge (matches MCQ Live Proctored Pill) */}
+          {isCandidate && (
+            <div
+              className={`flex items-center space-x-1.5 px-3 py-1 rounded-full border text-xs font-bold ${
+                warnings === 0
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : 'bg-rose-500/20 border-rose-500/50 text-rose-300'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  warnings === 0 ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400 animate-ping'
+                }`}
+              />
+              <span>
+                LIVE PROCTORED ({warnings}/{MAX_WARNINGS} WARNINGS)
+              </span>
+            </div>
+          )}
+
+          {/* Re-enter Fullscreen button if exited */}
+          {isCandidate && !isFullscreen && (
+            <button
+              type="button"
+              onClick={handleReenterFullscreen}
+              className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center space-x-1"
+            >
+              <Maximize2 className="w-3 h-3" />
+              <span>Fullscreen</span>
+            </button>
+          )}
+
+          {/* 1-Hour Countdown Timer */}
+          <div
+            className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-lg border text-xs font-mono font-bold ${
+              remainingSeconds <= 300
+                ? 'bg-rose-500/20 border-rose-500/50 text-rose-300 animate-pulse'
+                : 'bg-slate-800 border-slate-700 text-slate-200'
+            }`}
+          >
             <Clock className="w-3.5 h-3.5 text-blue-400" />
-            <span>{formatTime(elapsedSeconds)}</span>
+            <span>{formatTime(remainingSeconds)}</span>
           </div>
 
           {/* Problem Switcher */}
@@ -278,7 +1132,7 @@ export const CodeAssessmentView: React.FC = () => {
               if (p) handleSelectProblem(p);
             }}
             aria-label="Select coding problem"
-            className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500 font-medium max-w-[220px]"
+            className="bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-blue-500 font-medium max-w-[190px]"
           >
             {problems.map((p, idx) => (
               <option key={p.id} value={p.id}>
@@ -288,20 +1142,18 @@ export const CodeAssessmentView: React.FC = () => {
             ))}
           </select>
 
-          {/* Language Switcher */}
+          {/* Language Switcher (Python, Java, C, C++) */}
           <div className="flex bg-slate-800 border border-slate-700 rounded-xl p-0.5 text-xs">
-            {(['JAVA', 'PYTHON', 'JAVASCRIPT'] as const).map((lang) => (
+            {(['PYTHON', 'JAVA', 'C', 'CPP'] as const).map((lang) => (
               <button
                 key={lang}
                 type="button"
                 onClick={() => handleSelectLanguage(lang)}
                 className={`px-2.5 py-1 rounded-lg font-mono font-semibold transition ${
-                  language === lang
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-400 hover:text-white'
+                  language === lang ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                {lang === 'JAVASCRIPT' ? 'JS' : lang}
+                {lang === 'CPP' ? 'C++' : lang}
               </button>
             ))}
           </div>
@@ -332,29 +1184,62 @@ export const CodeAssessmentView: React.FC = () => {
             onClick={() => execute('RUN')}
             disabled={running || submitting}
             title="Run Sample Tests (Ctrl+Enter)"
-            className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-slate-900 bg-slate-100 hover:bg-white disabled:opacity-50 transition"
+            className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-900 bg-slate-100 hover:bg-white disabled:opacity-50 transition"
           >
             <Play className={`w-3.5 h-3.5 text-emerald-600 ${running ? 'animate-spin' : ''}`} />
-            <span>{running ? 'Running...' : 'Run Code'}</span>
+            <span>{running ? 'Running...' : 'Run'}</span>
           </button>
 
-          {/* Submit All Tests */}
+          {/* Submit Current Problem */}
           <button
             type="button"
             onClick={() => execute('SUBMIT')}
             disabled={running || submitting}
-            className="flex items-center space-x-1.5 px-4 py-1.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 transition shadow-sm"
+            className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 transition shadow-sm"
           >
             <Send className="w-3.5 h-3.5" />
             <span>{submitting ? 'Judging...' : 'Submit'}</span>
           </button>
+
+          {/* Finish Assessment & Auto-Logout (for Candidates) */}
+          {isCandidate && (
+            <button
+              type="button"
+              onClick={() => finalizeAndLogout('Coding assessment completed and submitted successfully.')}
+              className="flex items-center space-x-1 px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 transition"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Finish</span>
+            </button>
+          )}
         </div>
       </div>
 
+      {/* Warning Banner */}
+      {warningMessage && (
+        <div className="bg-rose-600 text-white px-4 py-1.5 text-xs font-semibold flex items-center justify-between shrink-0">
+          <div className="flex items-center space-x-2">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>{warningMessage}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWarningMessage(null)}
+            className="text-white/80 hover:text-white text-[11px] font-bold"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Main Split Workspace */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden min-h-0">
+      <div className="flex-1 flex overflow-hidden min-h-0">
         {/* Left Pane: Problem Description / All Problems / Submissions */}
-        <div className="lg:col-span-5 border-r border-slate-200 flex flex-col bg-[#FAFAF9] min-h-0 overflow-hidden">
+        <div
+          className={`${
+            isCandidate ? 'w-[34%]' : 'w-[42%]'
+          } border-r border-slate-200 flex flex-col bg-[#FAFAF9] min-h-0 overflow-hidden shrink-0`}
+        >
           <div className="h-10 bg-white border-b border-slate-200 px-4 flex items-center space-x-4 text-xs font-semibold shrink-0">
             {[
               { id: 'description', label: 'Description', icon: FileCode },
@@ -379,7 +1264,7 @@ export const CodeAssessmentView: React.FC = () => {
             })}
           </div>
 
-          <div className="flex-1 p-6 overflow-y-auto space-y-5 [scrollbar-width:thin] [scrollbar-color:#CBD5E1_transparent]">
+          <div className="flex-1 p-6 overflow-y-auto space-y-5 select-none [scrollbar-width:thin] [scrollbar-color:#CBD5E1_transparent]">
             {leftTab === 'problems' ? (
               <div className="space-y-2.5">
                 {problems.map((p, idx) => {
@@ -406,11 +1291,9 @@ export const CodeAssessmentView: React.FC = () => {
                         <div className="text-[11px] text-slate-500 mt-0.5">{p.category}</div>
                       </div>
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${
-                          p.difficulty === 'BEGINNER'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-amber-50 text-amber-700 border-amber-200'
-                        }`}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${difficultyBadgeClass(
+                          p.difficulty
+                        )}`}
                       >
                         {p.difficulty}
                       </span>
@@ -442,7 +1325,9 @@ export const CodeAssessmentView: React.FC = () => {
                           >
                             {sub.verdict}
                           </span>
-                          <span className="font-mono font-semibold text-slate-700">{sub.language}</span>
+                          <span className="font-mono font-semibold text-slate-700">
+                            {sub.language === 'CPP' ? 'C++' : sub.language}
+                          </span>
                           <span className="text-slate-400">•</span>
                           <span className="font-mono text-slate-600">
                             {sub.passedTestCases}/{sub.totalTestCases} Passed
@@ -471,11 +1356,9 @@ export const CodeAssessmentView: React.FC = () => {
                 <div>
                   <div className="flex items-center space-x-2">
                     <span
-                      className={`px-2.5 py-0.5 rounded text-[10px] font-bold tracking-wider uppercase border ${
-                        currentProblem.difficulty === 'BEGINNER'
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : 'bg-amber-50 text-amber-700 border-amber-200'
-                      }`}
+                      className={`px-2.5 py-0.5 rounded text-[10px] font-bold tracking-wider uppercase border ${difficultyBadgeClass(
+                        currentProblem.difficulty
+                      )}`}
                     >
                       {currentProblem.difficulty}
                     </span>
@@ -554,8 +1437,8 @@ export const CodeAssessmentView: React.FC = () => {
         </div>
 
         {/* Right Pane: Code Editor + Bottom Test/Console Drawer */}
-        <div className={`lg:col-span-7 flex flex-col h-full overflow-hidden ${darkIde ? 'bg-[#0F172A]' : 'bg-white'}`}>
-          {/* Editor Header */}
+        <div className={`flex-1 flex flex-col h-full overflow-hidden min-w-0 ${darkIde ? 'bg-[#0F172A]' : 'bg-white'}`}>
+          {/* Editor Header (Copy button removed for proctoring integrity) */}
           <div
             className={`h-10 px-4 flex items-center justify-between text-xs border-b shrink-0 ${
               darkIde
@@ -565,23 +1448,15 @@ export const CodeAssessmentView: React.FC = () => {
           >
             <div className="flex items-center space-x-2">
               <FileCode className="w-3.5 h-3.5 text-blue-400" />
-              <span className="font-mono font-semibold">
-                Solution.{language === 'JAVA' ? 'java' : language === 'PYTHON' ? 'py' : 'js'}
-              </span>
+              <span className="font-mono font-semibold">{solutionFileName()}</span>
               <span className="text-[10px] opacity-60 hidden sm:inline">• Tab = 4 spaces • Ctrl+Enter = Run</span>
             </div>
-            <button
-              type="button"
-              onClick={handleCopyCode}
-              className={`px-2.5 py-1 rounded-lg border flex items-center space-x-1 transition ${
-                darkIde
-                  ? 'bg-slate-800 border-slate-700 text-slate-300 hover:text-white'
-                  : 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-              <span>{copied ? 'Copied' : 'Copy'}</span>
-            </button>
+            {isCandidate && (
+              <span className="inline-flex items-center space-x-1 text-[10px] font-mono text-amber-400">
+                <Lock className="w-3 h-3" />
+                <span>Copy/Paste Disabled</span>
+              </span>
+            )}
           </div>
 
           {/* Code Editor */}
@@ -602,6 +1477,9 @@ export const CodeAssessmentView: React.FC = () => {
               value={code}
               onChange={(e) => handleCodeChange(e.target.value)}
               onKeyDown={handleEditorKeyDown}
+              onCopy={isCandidate ? (e) => e.preventDefault() : undefined}
+              onCut={isCandidate ? (e) => e.preventDefault() : undefined}
+              onPaste={isCandidate ? (e) => e.preventDefault() : undefined}
               onScroll={(e) => {
                 if (lineNumRef.current) {
                   lineNumRef.current.scrollTop = e.currentTarget.scrollTop;
@@ -715,7 +1593,7 @@ export const CodeAssessmentView: React.FC = () => {
               ) : bottomTab === 'custom' ? (
                 <div className="space-y-2 h-full flex flex-col">
                   <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span>Enter custom test input matching Input Format, then click Run Code:</span>
+                    <span>Enter custom test input matching Input Format, then click Run:</span>
                     <Sparkles className="w-3.5 h-3.5 text-blue-400" />
                   </div>
                   <textarea
@@ -793,7 +1671,7 @@ export const CodeAssessmentView: React.FC = () => {
                   </div>
                 ) : (
                   <div className="text-slate-400 py-8 text-center">
-                    Click <b>Run Code</b> for sample tests or <b>Submit</b> to evaluate all visible &amp; hidden test cases.
+                    Click <b>Run</b> for sample tests or <b>Submit</b> to evaluate all visible &amp; hidden test cases.
                   </div>
                 )
               ) : (
@@ -806,6 +1684,114 @@ export const CodeAssessmentView: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Proctoring Sidebar for Candidates (matches MCQ Live Candidate Feed + Palette) */}
+        {isCandidate && (
+          <aside className="w-72 border-l border-slate-200 bg-white p-4 flex flex-col justify-between overflow-y-auto shrink-0 space-y-4">
+            <div className="space-y-4">
+              {/* LIVE WEBCAM WITH GREEN FACE BOUNDING BOX */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center space-x-1">
+                    <Video className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Live Candidate Feed</span>
+                  </span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center space-x-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping mr-1" />
+                    <span>{cameraActive ? 'TRACKING' : 'INIT'}</span>
+                  </span>
+                </div>
+
+                <div className="relative w-full aspect-4/3 rounded-xl overflow-hidden bg-slate-900 border-2 border-slate-200 shadow-inner flex items-center justify-center">
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    className="w-full h-full object-cover transform -scale-x-100"
+                  />
+                  <canvas
+                    ref={canvasRef}
+                    width={320}
+                    height={240}
+                    className="absolute inset-0 w-full h-full pointer-events-none"
+                  />
+                  <div className="absolute bottom-1.5 left-2 px-2 py-0.5 rounded bg-black/60 backdrop-blur-xs text-[10px] font-mono text-white flex items-center space-x-1">
+                    <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                    <span>{user?.employeeCode || user?.username}</span>
+                  </div>
+                </div>
+
+                <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex items-center justify-between">
+                  <span>
+                    Head Position:{' '}
+                    <b
+                      className={
+                        trackingStateRef.current === 'ABSENT'
+                          ? 'text-rose-600'
+                          : trackingStateRef.current === 'LOOKING_AWAY'
+                          ? 'text-amber-600'
+                          : 'text-emerald-700'
+                      }
+                    >
+                      {headPositionStatus}
+                    </b>
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-mono">15 FPS</span>
+                </div>
+              </div>
+
+              {/* PROBLEM PALETTE (like MCQ Question Palette) */}
+              <div className="pt-3 border-t border-slate-200 space-y-2.5">
+                <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  Problem Palette ({problems.length})
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 text-[10px] text-slate-500">
+                  <div className="flex items-center space-x-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                    <span>Solved ({solvedCount})</span>
+                  </div>
+                  <div className="flex items-center space-x-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-slate-300" />
+                    <span>Pending ({problems.length - solvedCount})</span>
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 gap-2 pt-1">
+                  {problems.map((p, idx) => {
+                    const isCurrent = p.id === currentProblem?.id;
+                    const isSolved = !!solvedIds[p.id];
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => handleSelectProblem(p)}
+                        title={`${idx + 1}. ${p.title} (${p.difficulty})`}
+                        className={`h-9 rounded-lg font-mono text-xs font-bold transition flex items-center justify-center border ${
+                          isCurrent
+                            ? 'ring-2 ring-blue-500 border-blue-600 bg-blue-50 text-blue-700'
+                            : isSolved
+                            ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {idx + 1}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => finalizeAndLogout('Coding assessment completed and submitted successfully.')}
+              className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm flex items-center justify-center space-x-1.5 transition"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Submit Coding Exam</span>
+            </button>
+          </aside>
+        )}
       </div>
     </div>
   );

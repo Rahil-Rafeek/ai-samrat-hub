@@ -26,7 +26,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     const token = getAuthToken();
-    const storedUser = localStorage.getItem('aisamrat_user');
+    const storedUser = sessionStorage.getItem('aisamrat_user');
 
     if (token && storedUser) {
       try {
@@ -35,7 +35,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         apiRequest<User>('/auth/me')
           .then((verified) => {
             setUser((prev) => (prev ? { ...prev, ...verified } : verified));
-            localStorage.setItem('aisamrat_user', JSON.stringify({ ...JSON.parse(storedUser), ...verified }));
+            sessionStorage.setItem('aisamrat_user', JSON.stringify({ ...JSON.parse(storedUser), ...verified }));
           })
           .catch(() => {
             logout();
@@ -68,7 +68,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     setAuthToken(response.token);
-    localStorage.setItem('aisamrat_user', JSON.stringify(userData));
+    sessionStorage.setItem('aisamrat_user', JSON.stringify(userData));
     setUser(userData);
     return userData;
   };
@@ -92,7 +92,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
 
     setAuthToken(response.token);
-    localStorage.setItem('aisamrat_user', JSON.stringify(userData));
+    sessionStorage.setItem('aisamrat_user', JSON.stringify(userData));
     setUser(userData);
     return userData;
   };

@@ -40,6 +40,7 @@ public class AdminController {
     private final com.aisamrat.examhub.service.QuestionPaperPdfService questionPaperPdfService;
     private final ExaminationRepository examinationRepository;
     private final com.aisamrat.examhub.service.CodeExecutionService codeExecutionService;
+    private final com.aisamrat.examhub.service.ProctoringSnapshotService proctoringSnapshotService;
 
     public AdminController(
             ReportingService reportingService,
@@ -55,7 +56,8 @@ public class AdminController {
             com.aisamrat.examhub.service.IntelligenceService intelligenceService,
             com.aisamrat.examhub.service.QuestionPaperPdfService questionPaperPdfService,
             ExaminationRepository examinationRepository,
-            com.aisamrat.examhub.service.CodeExecutionService codeExecutionService) {
+            com.aisamrat.examhub.service.CodeExecutionService codeExecutionService,
+            com.aisamrat.examhub.service.ProctoringSnapshotService proctoringSnapshotService) {
         this.reportingService = reportingService;
         this.backupService = backupService;
         this.attemptRepository = attemptRepository;
@@ -70,6 +72,7 @@ public class AdminController {
         this.questionPaperPdfService = questionPaperPdfService;
         this.examinationRepository = examinationRepository;
         this.codeExecutionService = codeExecutionService;
+        this.proctoringSnapshotService = proctoringSnapshotService;
     }
 
     @GetMapping("/dashboard/stats")
@@ -152,7 +155,65 @@ public class AdminController {
 
     @GetMapping("/examinations")
     public ResponseEntity<List<Examination>> getActiveExaminations() {
-        return ResponseEntity.ok(examinationRepository.findByIsActiveTrue());
+        return ResponseEntity.ok(
+                examinationRepository.findAll().stream()
+                        .filter(e -> !"CODING-ASSESSMENT".equalsIgnoreCase(e.getCode()))
+                        .toList()
+        );
+    }
+
+    @PostMapping("/examinations/{id}/start")
+    public ResponseEntity<?> startExamination(
+            @PathVariable Long id,
+            org.springframework.security.core.Authentication auth) {
+        Examination exam = examinationRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Examination not found: " + id));
+        exam.setActive(true);
+        examinationRepository.save(exam);
+        String adminName = auth != null ? auth.getName() : "admin";
+        auditLogRepository.save(new AuditLog(adminName, "EXAM_STARTED", "ACTIVE",
+                "Started examination: " + exam.getTitle() + " (" + exam.getCode() + ")", null));
+        return ResponseEntity.ok(Map.of("success", true, "active", true, "message", "Examination started: " + exam.getTitle()));
+    }
+
+    @PostMapping("/examinations/{id}/end")
+    @org.springframework.transaction.annotation.Transactional
+    public ResponseEntity<?> endExamination(
+            @PathVariable Long id,
+            org.springframework.security.core.Authentication auth) {
+        Examination exam = examinationRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Examination not found: " + id));
+        exam.setActive(false);
+        examinationRepository.save(exam);
+        String adminName = auth != null ? auth.getName() : "admin";
+        auditLogRepository.save(new AuditLog(adminName, "EXAM_ENDED", "ENDED",
+                "Ended examination: " + exam.getTitle() + " (" + exam.getCode() + ")", null));
+        return ResponseEntity.ok(Map.of("success", true, "active", false, "message", "Examination ended: " + exam.getTitle()));
+    }
+
+    @GetMapping("/coding-exam/status")
+    public ResponseEntity<Map<String, Object>> getCodingExamStatus() {
+        return ResponseEntity.ok(Map.of("active", codeExecutionService.isCodingExamOpen()));
+    }
+
+    @PostMapping("/coding-exam/toggle")
+    public ResponseEntity<Map<String, Object>> toggleCodingExam(
+            @RequestBody(required = false) Map<String, Object> payload,
+            org.springframework.security.core.Authentication auth) {
+        boolean active = payload != null && payload.get("active") instanceof Boolean b
+                ? b
+                : !codeExecutionService.isCodingExamOpen();
+        codeExecutionService.setCodingExamOpen(active);
+        String adminName = auth != null ? auth.getName() : "admin";
+        auditLogRepository.save(new AuditLog(adminName, active ? "CODING_EXAM_STARTED" : "CODING_EXAM_ENDED",
+                active ? "ACTIVE" : "ENDED",
+                (active ? "Started" : "Ended") + " Coding Assessment portal for candidates", null));
+        return ResponseEntity.ok(Map.of("success", true, "active", active));
+    }
+
+    @GetMapping("/proctoring/snapshot/{attemptUuid}")
+    public ResponseEntity<Map<String, Object>> getCandidateLiveSnapshot(@PathVariable String attemptUuid) {
+        return ResponseEntity.ok(proctoringSnapshotService.getSnapshot(attemptUuid));
     }
 
     @PostMapping("/examinations/pseudocode")
@@ -305,6 +366,36 @@ public class AdminController {
             return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body(Map.of("success", false, "message", "Failed to create coding question: " + e.getMessage()));
+        }
+    }
+
+    @PostMapping(value = "/coding-problems/parse-pdf", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> parseCodingProblemsPdf(
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
+        try {
+            List<Map<String, Object>> parsed = codeExecutionService.parseCodingProblemsFromPdf(file);
+            return ResponseEntity.ok(Map.of(
+                    "success", true,
+                    "count", parsed.size(),
+                    "problems", parsed
+            ));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", "Failed to parse coding PDF: " + e.getMessage()));
+        }
+    }
+
+    @PostMapping(value = "/coding-problems/import-pdf", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> importCodingProblemsPdf(
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+            @RequestParam(value = "assignedEmployeeIds", defaultValue = "ALL") String assignedEmployeeIds) {
+        try {
+            return ResponseEntity.ok(codeExecutionService.importCodingProblemsFromPdf(file, assignedEmployeeIds));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", "Failed to import coding PDF: " + e.getMessage()));
         }
     }
 

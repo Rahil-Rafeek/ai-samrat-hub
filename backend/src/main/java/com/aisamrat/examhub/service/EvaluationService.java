@@ -346,7 +346,7 @@ public class EvaluationService {
         for (AttemptQuestion aq : questions) {
             String qType = aq.getQuestion().getQuestionType() != null ? aq.getQuestion().getQuestionType() : "MCQ";
             Map<String, String> opts = new LinkedHashMap<>();
-            if ("PSEUDOCODE".equalsIgnoreCase(qType)) {
+            if ("PSEUDOCODE".equalsIgnoreCase(qType) || "CODING".equalsIgnoreCase(qType)) {
                 if (aq.getOptionAText() != null && !aq.getOptionAText().isBlank()) {
                     opts.put("starter", aq.getOptionAText());
                 }

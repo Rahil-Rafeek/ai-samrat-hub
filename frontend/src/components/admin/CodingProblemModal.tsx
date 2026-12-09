@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { apiRequest } from '../../services/api';
 import { EmployeeDetailDto } from '../../types';
-import { Code, X, Plus, Trash2, CheckCircle2, Users, Search } from 'lucide-react';
+import { Code, X, Plus, Trash2, CheckCircle2, Users, Search, FileUp, Sparkles } from 'lucide-react';
 
 interface CodingProblemModalProps {
   employees: EmployeeDetailDto[];
@@ -83,7 +83,81 @@ export const CodingProblemModal: React.FC<CodingProblemModalProps> = ({
   const [empSearch, setEmpSearch] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
+  const [parsingPdf, setParsingPdf] = useState(false);
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [parsedList, setParsedList] = useState<any[]>([]);
   const [error, setError] = useState<string | null>(null);
+
+  const loadProblemIntoForm = (item: any) => {
+    setTitle(item.title || '');
+    setDifficulty(item.difficulty || 'BEGINNER');
+    setCategory(item.category || 'Coding Assessment');
+    setDescription(item.description || '');
+    setInputFormat(item.inputFormat || 'Standard Input (stdin)');
+    setOutputFormat(item.outputFormat || 'Standard Output (stdout)');
+    setConstraintsText(Array.isArray(item.constraints) ? item.constraints.join('\n') : '');
+    if (Array.isArray(item.testCases) && item.testCases.length > 0) {
+      setTestCases(
+        item.testCases.map((tc: any, idx: number) => ({
+          name: tc.name || `Test Case ${idx + 1}`,
+          input: tc.input || '',
+          expectedOutput: tc.expectedOutput || '',
+          isHidden: !!tc.isHidden,
+        }))
+      );
+    }
+  };
+
+  const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setPdfFile(file);
+    setParsingPdf(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res: any = await apiRequest('/admin/coding-problems/parse-pdf', {
+        method: 'POST',
+        body: formData,
+      });
+      const list = Array.isArray(res.problems) ? res.problems : [];
+      setParsedList(list);
+      if (list.length > 0) {
+        loadProblemIntoForm(list[0]);
+      }
+    } catch (err: any) {
+      setError(err.message || 'Failed to parse coding PDF.');
+      setParsedList([]);
+    } finally {
+      setParsingPdf(false);
+    }
+  };
+
+  const handleImportAllFromPdf = async () => {
+    if (!pdfFile) return;
+    if (assignMode === 'SELECTED' && selectedEmpIds.length === 0) {
+      setError('Select at least one student/employee or switch to "Assign to All Students".');
+      return;
+    }
+    setError(null);
+    setSubmitting(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', pdfFile);
+      formData.append('assignedEmployeeIds', assignMode === 'ALL' ? 'ALL' : selectedEmpIds.join(','));
+      const res: any = await apiRequest('/admin/coding-problems/import-pdf', {
+        method: 'POST',
+        body: formData,
+      });
+      onCreated(res.message || `Imported ${res.importedCount} coding question(s) from PDF!`);
+      onClose();
+    } catch (err: any) {
+      setError(err.message || 'Failed to import coding questions from PDF.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const addTestCase = () => {
     setTestCases((prev) => [
@@ -197,6 +271,68 @@ export const CodingProblemModal: React.FC<CodingProblemModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-5 overflow-y-auto flex-1 text-xs">
+          {/* PDF Upload for Coding Question, Test Cases & Expected Output */}
+          <div className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-200 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center space-x-2">
+                <FileUp className="w-4 h-4 text-indigo-600" />
+                <div>
+                  <div className="font-bold text-slate-900">
+                    Upload Coding Question PDF (with Test Cases &amp; Expected Output)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Supports single-question or multi-question (e.g. 6-set) PDF / TXT files.
+                  </div>
+                </div>
+              </div>
+              <label className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer transition flex items-center space-x-1.5">
+                <FileUp className="w-3.5 h-3.5" />
+                <span>{parsingPdf ? 'Parsing PDF...' : 'Choose PDF File'}</span>
+                <input
+                  type="file"
+                  accept=".pdf,.txt,.md"
+                  onChange={handlePdfUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {parsedList.length > 0 && (
+              <div className="p-3 rounded-xl bg-white border border-indigo-200 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-indigo-800 flex items-center space-x-1.5">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>
+                      Parsed {parsedList.length} coding question(s) from {pdfFile?.name}
+                    </span>
+                  </span>
+                  {parsedList.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleImportAllFromPdf}
+                      disabled={submitting}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold transition disabled:opacity-50"
+                    >
+                      {submitting ? 'Importing All...' : `Import & Assign All ${parsedList.length} Questions`}
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {parsedList.map((item, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => loadProblemIntoForm(item)}
+                      className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 font-semibold text-[11px]"
+                    >
+                      Q{idx + 1}: {item.title} ({item.difficulty} • {item.testCases?.length || 0} cases)
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           {/* Basic Problem Metadata */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="md:col-span-1 space-y-1">

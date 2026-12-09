@@ -25,7 +25,20 @@ public class CodeExecutionController {
         String username = authentication != null ? authentication.getName() : null;
         boolean isAdmin = authentication != null && authentication.getAuthorities().stream()
                 .anyMatch(a -> a.getAuthority().contains("SUPER_ADMIN") || a.getAuthority().contains("EVALUATOR"));
+        if (!isAdmin && !codeExecutionService.isCodingExamOpen()) {
+            return ResponseEntity.ok(List.of());
+        }
         return ResponseEntity.ok(codeExecutionService.getProblemsForUser(username, isAdmin));
+    }
+
+    @PostMapping("/start")
+    public ResponseEntity<?> startCodingAssessment(Authentication authentication) {
+        try {
+            String username = authentication != null ? authentication.getName() : "guest";
+            return ResponseEntity.ok(codeExecutionService.startCodingAssessment(username));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("message", e.getMessage()));
+        }
     }
 
     @GetMapping("/problems/{id}")
@@ -51,5 +64,13 @@ public class CodeExecutionController {
             Authentication authentication) {
         String username = authentication != null ? authentication.getName() : "guest";
         return ResponseEntity.ok(codeExecutionService.getSubmissions(username, problemId));
+    }
+
+    @PostMapping("/finalize")
+    public ResponseEntity<?> finalizeCodingAssessment(
+            @RequestBody(required = false) java.util.Map<String, Object> payload,
+            Authentication authentication) {
+        String username = authentication != null ? authentication.getName() : "guest";
+        return ResponseEntity.ok(codeExecutionService.finalizeCodingAssessment(username, payload));
     }
 }

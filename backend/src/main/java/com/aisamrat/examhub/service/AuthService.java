@@ -78,19 +78,6 @@ public class AuthService {
                         "Access denied: This login credential has already been used once. Only one login session is permitted.");
             }
             employee = employeeRepository.findByUserId(user.getId()).orElse(null);
-            if (employee != null) {
-                boolean hasSubmission = !submissionRepository.findByEmployeeIdOrderByCreatedAtDesc(employee.getId()).isEmpty();
-                List<ExaminationAttempt> attempts = attemptRepository.findByEmployeeIdOrderByCreatedAtDesc(employee.getId());
-                Instant now = Instant.now();
-                boolean hasFinishedOrExpiredAttempt = attempts.stream().anyMatch(a ->
-                        a.getStatus() != AttemptStatus.IN_PROGRESS
-                                || (a.getExpectedEndTime() != null && now.isAfter(a.getExpectedEndTime()))
-                );
-                if (hasSubmission || hasFinishedOrExpiredAttempt) {
-                    throw new IllegalStateException(
-                            "Access denied: This login credential has already been used to take the examination. Only one exam attempt is permitted.");
-                }
-            }
             user.setHasLoggedIn(true);
             user.setLastLoginAt(Instant.now());
             userRepository.save(user);

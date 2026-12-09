@@ -519,6 +519,43 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
     drawFaceBox();
 
+    // 5C. Periodic Live Camera Snapshot Upload for Admin Live Proctoring Wall
+    const snapshotInterval = window.setInterval(() => {
+      try {
+        const video = videoRef.current;
+        if (!video || video.readyState < 2 || video.videoWidth === 0) return;
+        const snapCanvas = document.createElement('canvas');
+        snapCanvas.width = 320;
+        snapCanvas.height = 240;
+        const sctx = snapCanvas.getContext('2d');
+        if (!sctx) return;
+        sctx.translate(320, 0);
+        sctx.scale(-1, 1);
+        sctx.drawImage(video, 0, 0, 320, 240);
+        const imageBase64 = snapCanvas.toDataURL('image/jpeg', 0.45);
+        apiRequest('/proctoring/snapshot', {
+          method: 'POST',
+          body: JSON.stringify({
+            attemptUuid: exam.attemptUuid,
+            employeeCode: exam.employeeCode,
+            employeeName: exam.employeeName,
+            examTitle: exam.subject,
+            imageBase64,
+            headPosition:
+              trackingStateRef.current === 'ABSENT'
+                ? 'Face Absent / Obstructed'
+                : trackingStateRef.current === 'LOOKING_AWAY'
+                ? 'Looking Away • Warning'
+                : 'Center • Focused',
+            trackingState: trackingStateRef.current,
+            warnings: 0,
+          }),
+        }).catch(() => {});
+      } catch {
+        // ignore snapshot errors
+      }
+    }, 2500);
+
     return () => {
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((track) => {
@@ -530,6 +567,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       }
       proctoringMedia.stopAll();
       if (detectorInterval) clearInterval(detectorInterval);
+      if (snapshotInterval) clearInterval(snapshotInterval);
       if (faceTrackerRef.current) cancelAnimationFrame(faceTrackerRef.current);
     };
   }, [reportViolation, isTerminated]);
