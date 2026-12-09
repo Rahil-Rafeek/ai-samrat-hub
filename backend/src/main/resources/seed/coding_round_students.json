@@ -1374,5 +1374,45 @@
     "department": "IT",
     "designation": "Student",
     "password": "Samrat@3VZYBu"
+  },
+  {
+    "employeeCode": "TEST-EMP-01",
+    "fullName": "Test Employee 1",
+    "email": "test.employee1@aisamrat.com",
+    "department": "QA Verification",
+    "designation": "Test Employee",
+    "password": "Samrat@YV9FpY"
+  },
+  {
+    "employeeCode": "TEST-EMP-02",
+    "fullName": "Test Employee 2",
+    "email": "test.employee2@aisamrat.com",
+    "department": "QA Verification",
+    "designation": "Test Employee",
+    "password": "Samrat@MY010A"
+  },
+  {
+    "employeeCode": "TEST-EMP-03",
+    "fullName": "Test Employee 3",
+    "email": "test.employee3@aisamrat.com",
+    "department": "QA Verification",
+    "designation": "Test Employee",
+    "password": "Samrat@in1mRT"
+  },
+  {
+    "employeeCode": "TEST-EMP-04",
+    "fullName": "Test Employee 4",
+    "email": "test.employee4@aisamrat.com",
+    "department": "QA Verification",
+    "designation": "Test Employee",
+    "password": "Samrat@uFkNE9"
+  },
+  {
+    "employeeCode": "TEST-EMP-05",
+    "fullName": "Test Employee 5",
+    "email": "test.employee5@aisamrat.com",
+    "department": "QA Verification",
+    "designation": "Test Employee",
+    "password": "Samrat@EBUu8F"
   }
 ]
