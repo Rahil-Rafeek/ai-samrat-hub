@@ -1,0 +1,713 @@
+[
+  {
+    "title": "Count Even and Odd Elements (Set B)",
+    "difficulty": "BEGINNER",
+    "category": "Arrays & Fundamentals",
+    "description": "Given an array of N integers, count how many are even and how many are odd. Zero is even. Negative integers follow the same parity rule.",
+    "inputFormat": "First line contains integer N. Second line contains N space-separated integers.",
+    "outputFormat": "Print two space-separated integers: the even count followed by the odd count.",
+    "constraints": [
+      "1 <= N <= 10^5",
+      "-10^9 <= arr[i] <= 10^9",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "6\n1 2 3 4 5 6",
+        "expectedOutput": "3 3",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "5\n0 -2 -3 7 8",
+        "expectedOutput": "3 2",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "4\n2 4 6 8",
+        "expectedOutput": "4 0",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "1\n-9",
+        "expectedOutput": "0 1",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Palindrome Phrase (Set B)",
+    "difficulty": "BEGINNER",
+    "category": "Strings & Parsing",
+    "description": "Given a string S containing English letters and spaces, determine whether it reads the same forward and backward after removing spaces and ignoring letter case.",
+    "inputFormat": "A single line containing S. At least one English letter is present.",
+    "outputFormat": "Print YES if the normalized string is a palindrome; otherwise print NO.",
+    "constraints": [
+      "1 <= |S| <= 10^4",
+      "S contains only English letters and spaces",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "Never odd or even",
+        "expectedOutput": "YES",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "Hello World",
+        "expectedOutput": "NO",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "A b A",
+        "expectedOutput": "YES",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "abca",
+        "expectedOutput": "NO",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Balanced Brackets (Set B)",
+    "difficulty": "INTERMEDIATE",
+    "category": "Stacks & Strings",
+    "description": "Given a string S containing brackets, determine whether every opening bracket has a matching closing bracket of the same type in the correct nesting order.",
+    "inputFormat": "A single line containing string S.",
+    "outputFormat": "Print YES if the brackets are balanced; otherwise print NO.",
+    "constraints": [
+      "1 <= |S| <= 10^5",
+      "S contains only the characters ( ) [ ] { }",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "([{}])",
+        "expectedOutput": "YES",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "([)]",
+        "expectedOutput": "NO",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "()[]{}",
+        "expectedOutput": "YES",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "())(",
+        "expectedOutput": "NO",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Merge Overlapping Intervals (Set B)",
+    "difficulty": "INTERMEDIATE",
+    "category": "Sorting & Arrays",
+    "description": "Given N closed integer intervals [L, R], merge all overlapping intervals. Intervals that share an endpoint also overlap. Print the merged intervals in ascending order of their starting points.",
+    "inputFormat": "First line contains N. Each of the next N lines contains two integers L and R.",
+    "outputFormat": "Print the number M of merged intervals on the first line. Print each merged interval as L R on a new line.",
+    "constraints": [
+      "1 <= N <= 10^5",
+      "-10^9 <= L <= R <= 10^9",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "4\n1 3\n2 6\n8 10\n15 18",
+        "expectedOutput": "3\n1 6\n8 10\n15 18",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "3\n5 7\n1 2\n2 5",
+        "expectedOutput": "1\n1 7",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "3\n-5 -3\n-2 0\n2 4",
+        "expectedOutput": "3\n-5 -3\n-2 0\n2 4",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "3\n1 10\n2 3\n4 8",
+        "expectedOutput": "1\n1 10",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Longest Subarray with Target Sum (Set B)",
+    "difficulty": "ADVANCED",
+    "category": "Prefix Sums & Hashing",
+    "description": "Given N integers and a target K, find the maximum length of a non-empty contiguous subarray whose elements sum to K. If no such subarray exists, print 0. Negative numbers and zeros may appear.",
+    "inputFormat": "First line contains N and K. Second line contains N space-separated integers.",
+    "outputFormat": "Print one integer: the maximum qualifying subarray length, or 0.",
+    "constraints": [
+      "1 <= N <= 10^5",
+      "-10^9 <= arr[i] <= 10^9",
+      "-10^14 <= K <= 10^14",
+      "Use 64-bit integers for sums where required",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "5 3\n1 -1 5 -2 3",
+        "expectedOutput": "4",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "4 7\n1 2 3 4",
+        "expectedOutput": "2",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "5 0\n2 -2 3 -3 0",
+        "expectedOutput": "5",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "3 10\n1 2 3",
+        "expectedOutput": "0",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Maximum Sum of Non-Adjacent Elements (Set B)",
+    "difficulty": "ADVANCED",
+    "category": "Dynamic Programming",
+    "description": "Given an array of N integers, select elements such that no two selected elements are adjacent in the original array. Maximize the sum of the selected elements. Selecting no elements is allowed and gives a sum of 0.",
+    "inputFormat": "First line contains N. Second line contains N space-separated integers.",
+    "outputFormat": "Print one integer: the maximum possible sum.",
+    "constraints": [
+      "1 <= N <= 10^5",
+      "-10^9 <= arr[i] <= 10^9",
+      "Use 64-bit integers for sums where required",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "5\n2 7 9 3 1",
+        "expectedOutput": "12",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "4\n-5 -2 -9 -1",
+        "expectedOutput": "0",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "6\n5 1 1 5 10 1",
+        "expectedOutput": "16",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "1\n100",
+        "expectedOutput": "100",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Sum of Digits (Set C)",
+    "difficulty": "BEGINNER",
+    "category": "Numbers & Loops",
+    "description": "Given a signed integer N, find the sum of the decimal digits of its absolute value. For N = 0, the answer is 0.",
+    "inputFormat": "A single line contains integer N.",
+    "outputFormat": "Print one integer: the sum of its digits.",
+    "constraints": [
+      "-10^18 <= N <= 10^18",
+      "Use a 64-bit integer or read N as a string",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "5832",
+        "expectedOutput": "18",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "-9025",
+        "expectedOutput": "16",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "0",
+        "expectedOutput": "0",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "999999999999999999",
+        "expectedOutput": "162",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Reverse Word Order (Set C)",
+    "difficulty": "BEGINNER",
+    "category": "Strings & Parsing",
+    "description": "Given a sentence S containing English letters and spaces, reverse the order of its words without reversing the characters within each word. Ignore leading, trailing and repeated spaces.",
+    "inputFormat": "A single line containing S. At least one word is present.",
+    "outputFormat": "Print the words in reverse order, separated by exactly one space.",
+    "constraints": [
+      "1 <= |S| <= 10^4",
+      "Words contain only English letters",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "learn code today",
+        "expectedOutput": "today code learn",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "AI SAMRAT",
+        "expectedOutput": "SAMRAT AI",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": " data science ",
+        "expectedOutput": "science data",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "Hello",
+        "expectedOutput": "Hello",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Longest Substring Without Repetition (Set C)",
+    "difficulty": "INTERMEDIATE",
+    "category": "Sliding Window & Hashing",
+    "description": "Given a string S, find the maximum length of a contiguous substring in which every character is distinct. Characters are case-sensitive.",
+    "inputFormat": "A single line containing string S.",
+    "outputFormat": "Print one integer: the maximum length.",
+    "constraints": [
+      "1 <= |S| <= 10^5",
+      "S contains English letters and digits",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "abcabcbb",
+        "expectedOutput": "3",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "bbbbb",
+        "expectedOutput": "1",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "pwwkew",
+        "expectedOutput": "3",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "aA1aB2",
+        "expectedOutput": "5",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Next Greater Element to the Right (Set C)",
+    "difficulty": "INTERMEDIATE",
+    "category": "Arrays & Monotonic Stack",
+    "description": "For each integer in an array, find the first element to its right that is strictly greater than it. If no such element exists, use -1. Print the answers in the original array order.",
+    "inputFormat": "First line contains N. Second line contains N space-separated integers.",
+    "outputFormat": "Print N space-separated next greater elements.",
+    "constraints": [
+      "1 <= N <= 10^5",
+      "-10^9 <= arr[i] <= 10^9",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "4\n4 5 2 10",
+        "expectedOutput": "5 10 10 -1",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "4\n8 6 4 2",
+        "expectedOutput": "-1 -1 -1 -1",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "5\n2 2 3 3 4",
+        "expectedOutput": "3 3 4 4 -1",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "4\n-5 -2 -4 0",
+        "expectedOutput": "-2 0 0 -1",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Count Connected Islands (Set C)",
+    "difficulty": "ADVANCED",
+    "category": "Graphs & BFS/DFS",
+    "description": "Given a grid of 0s and 1s, count the islands. An island is a maximal group of land cells (1) connected horizontally or vertically. Diagonal neighbors are not connected.",
+    "inputFormat": "First line contains R and C. Each of the next R lines contains C space-separated integers (0 or 1).",
+    "outputFormat": "Print one integer: the number of islands.",
+    "constraints": [
+      "1 <= R, C <= 1000",
+      "R*C <= 10^5",
+      "Grid values are either 0 or 1",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "3 4\n1 1 0 0\n0 1 0 1\n1 0 0 1",
+        "expectedOutput": "3",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "2 2\n1 0\n0 1",
+        "expectedOutput": "2",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "2 3\n0 0 0\n0 0 0",
+        "expectedOutput": "0",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "3 3\n1 1 1\n1 0 1\n1 1 1",
+        "expectedOutput": "1",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Longest Increasing Subsequence (Set C)",
+    "difficulty": "ADVANCED",
+    "category": "Dynamic Programming & Binary Search",
+    "description": "Given an array of N integers, find the length of the longest strictly increasing subsequence. Selected elements must retain their original order but need not be contiguous. Equal values cannot extend a strictly increasing subsequence.",
+    "inputFormat": "First line contains N. Second line contains N space-separated integers.",
+    "outputFormat": "Print one integer: the maximum subsequence length.",
+    "constraints": [
+      "1 <= N <= 10^5",
+      "-10^9 <= arr[i] <= 10^9",
+      "Aim for O(N log N) time complexity",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "8\n10 9 2 5 3 7 101 18",
+        "expectedOutput": "4",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "5\n5 5 5 5 5",
+        "expectedOutput": "1",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "6\n-3 -1 -2 0 2 1",
+        "expectedOutput": "4",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "6\n1 3 2 4 3 5",
+        "expectedOutput": "4",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Count Target Occurrences (Set D)",
+    "difficulty": "BEGINNER",
+    "category": "Arrays & Fundamentals",
+    "description": "Given an integer array of size N and a target integer X, count the number of elements equal to X. Print 0 if X does not occur.",
+    "inputFormat": "First line contains N and X. Second line contains N space-separated integers.",
+    "outputFormat": "Print one integer: the number of occurrences of X.",
+    "constraints": [
+      "1 <= N <= 10^5",
+      "-10^9 <= X, arr[i] <= 10^9",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "6 3\n3 1 3 5 3 2",
+        "expectedOutput": "3",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "4 9\n1 2 3 4",
+        "expectedOutput": "0",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "5 -2\n-2 -2 0 1 -2",
+        "expectedOutput": "3",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "1 0\n0",
+        "expectedOutput": "1",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Greatest Common Divisor (Set D)",
+    "difficulty": "BEGINNER",
+    "category": "Mathematics & Loops",
+    "description": "Given two non-negative integers A and B, find their greatest common divisor (GCD). If both are zero, return 0.",
+    "inputFormat": "A single line contains two space-separated integers A and B.",
+    "outputFormat": "Print one non-negative integer: GCD(A, B).",
+    "constraints": [
+      "0 <= A, B <= 10^9",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "24 36",
+        "expectedOutput": "12",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "17 13",
+        "expectedOutput": "1",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "0 42",
+        "expectedOutput": "42",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "0 0",
+        "expectedOutput": "0",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Maximum Sum of a Fixed-Length Window (Set D)",
+    "difficulty": "INTERMEDIATE",
+    "category": "Arrays & Sliding Window",
+    "description": "Given N integers and a window length K, find the maximum sum among all contiguous subarrays of exactly K elements. Negative numbers are allowed.",
+    "inputFormat": "First line contains N and K. Second line contains N space-separated integers.",
+    "outputFormat": "Print one integer: the largest sum of any window of length K.",
+    "constraints": [
+      "1 <= K <= N <= 10^5",
+      "-10^9 <= arr[i] <= 10^9",
+      "Use 64-bit integers for sums where required",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "6 3\n2 1 5 1 3 2",
+        "expectedOutput": "9",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "4 2\n-8 -3 -6 -2",
+        "expectedOutput": "-8",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "5 5\n1 -2 3 -4 5",
+        "expectedOutput": "3",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "4 1\n-5 0 8 2",
+        "expectedOutput": "8",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Evaluate a Postfix Expression (Set D)",
+    "difficulty": "INTERMEDIATE",
+    "category": "Stacks & Expression Parsing",
+    "description": "Evaluate a valid postfix expression containing signed integers and the operators +, - and *. Each operator uses the two most recent operands, in their original left-to-right order.",
+    "inputFormat": "First line contains T, the number of tokens. Second line contains T space-separated tokens.",
+    "outputFormat": "Print one integer: the evaluated result.",
+    "constraints": [
+      "1 <= T <= 10^5",
+      "All operands and intermediate results fit signed 64-bit integers",
+      "The expression is valid and contains exactly one final result",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "5\n2 3 + 4 *",
+        "expectedOutput": "20",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "5\n10 3 - 2 *",
+        "expectedOutput": "14",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "5\n-5 2 * 8 +",
+        "expectedOutput": "-2",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "1\n42",
+        "expectedOutput": "42",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Minimum Cost Path in a Grid (Set D)",
+    "difficulty": "ADVANCED",
+    "category": "Dynamic Programming & Grids",
+    "description": "Given a grid of non-negative costs, find the minimum total cost of a path from the top-left cell to the bottom-right cell. You may move only one cell right or one cell down. Include both the starting and ending cell costs.",
+    "inputFormat": "First line contains R and C. Each of the next R lines contains C space-separated costs.",
+    "outputFormat": "Print one integer: the minimum total path cost.",
+    "constraints": [
+      "1 <= R, C <= 1000",
+      "R*C <= 10^5",
+      "0 <= cost[i][j] <= 10^9",
+      "Use 64-bit integers for sums where required",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "3 3\n1 3 1\n1 5 1\n4 2 1",
+        "expectedOutput": "7",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "2 3\n1 2 3\n4 5 6",
+        "expectedOutput": "12",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "1 4\n0 2 0 5",
+        "expectedOutput": "7",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "3 2\n1 9\n1 9\n1 1",
+        "expectedOutput": "4",
+        "isHidden": true
+      }
+    ]
+  },
+  {
+    "title": "Count Inversions in an Array (Set D)",
+    "difficulty": "ADVANCED",
+    "category": "Divide & Conquer / Merge Sort",
+    "description": "An inversion is a pair of indices i < j such that arr[i] > arr[j]. Given N integers, count all inversions. Equal values do not form an inversion.",
+    "inputFormat": "First line contains N. Second line contains N space-separated integers.",
+    "outputFormat": "Print one integer: the total number of inversions.",
+    "constraints": [
+      "1 <= N <= 10^5",
+      "-10^9 <= arr[i] <= 10^9",
+      "Use 64-bit integers; aim for O(N log N) time",
+      "Time limit: 5 seconds"
+    ],
+    "testCases": [
+      {
+        "name": "Sample Case 1",
+        "input": "5\n2 4 1 3 5",
+        "expectedOutput": "3",
+        "isHidden": false
+      },
+      {
+        "name": "Sample Case 2",
+        "input": "5\n5 4 3 2 1",
+        "expectedOutput": "10",
+        "isHidden": false
+      },
+      {
+        "name": "Hidden Case 3",
+        "input": "5\n2 2 1 1 2",
+        "expectedOutput": "4",
+        "isHidden": true
+      },
+      {
+        "name": "Hidden Case 4",
+        "input": "4\n-3 -2 -1 0",
+        "expectedOutput": "0",
+        "isHidden": true
+      }
+    ]
+  }
+]

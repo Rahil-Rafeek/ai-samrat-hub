@@ -40,6 +40,7 @@ public class DataInitializerService implements CommandLineRunner {
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbcTemplate;
     private final Environment environment;
+    private final CodeExecutionService codeExecutionService;
 
     public DataInitializerService(
             UserRepository userRepository,
@@ -54,7 +55,8 @@ public class DataInitializerService implements CommandLineRunner {
             PasswordEncoder passwordEncoder,
             ObjectMapper objectMapper,
             JdbcTemplate jdbcTemplate,
-            Environment environment) {
+            Environment environment,
+            CodeExecutionService codeExecutionService) {
         this.userRepository = userRepository;
         this.employeeRepository = employeeRepository;
         this.departmentRepository = departmentRepository;
@@ -68,6 +70,7 @@ public class DataInitializerService implements CommandLineRunner {
         this.objectMapper = objectMapper;
         this.jdbcTemplate = jdbcTemplate;
         this.environment = environment;
+        this.codeExecutionService = codeExecutionService;
     }
 
     @Override
@@ -90,6 +93,7 @@ public class DataInitializerService implements CommandLineRunner {
         // 2B. Seed Shortlisted Coding Round Students from classpath JSON if missing
         if (!isTestProfile) {
             seedShortlistedCodingStudents();
+            seedCodingProblems();
         }
 
         // 3. Seed Subjects
@@ -461,5 +465,49 @@ public class DataInitializerService implements CommandLineRunner {
 
     private boolean asBoolean(Object val, boolean fallback) {
         return val instanceof Boolean b ? b : fallback;
+    }
+
+    private void seedCodingProblems() {
+        try {
+            ClassPathResource resource = new ClassPathResource("seed/coding_problems.json");
+            if (!resource.exists()) {
+                log.info("No seed/coding_problems.json found on classpath; skipping coding problems seed.");
+                return;
+            }
+            List<Map<String, Object>> problems;
+            try (InputStream is = resource.getInputStream()) {
+                problems = objectMapper.readValue(is, new TypeReference<>() {});
+            }
+            if (problems == null || problems.isEmpty()) {
+                return;
+            }
+
+            Set<String> existingTitles = new HashSet<>();
+            for (Map<String, Object> existing : codeExecutionService.getAllCustomProblemsAdmin()) {
+                String t = asString(existing.get("title"));
+                if (t != null) {
+                    existingTitles.add(t.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+
+            int created = 0;
+            for (Map<String, Object> problem : problems) {
+                String title = asString(problem.get("title"));
+                if (title == null || title.isBlank()) {
+                    continue;
+                }
+                if (existingTitles.contains(title.trim().toLowerCase(Locale.ROOT))) {
+                    continue;
+                }
+                codeExecutionService.createCustomProblem(problem);
+                existingTitles.add(title.trim().toLowerCase(Locale.ROOT));
+                created++;
+            }
+            if (created > 0) {
+                log.info("Seeded {} coding problems from classpath JSON.", created);
+            }
+        } catch (Exception e) {
+            log.warn("Failed to seed coding problems from classpath JSON: {}", e.getMessage());
+        }
     }
 }
