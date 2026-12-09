@@ -54,18 +54,20 @@ public class ProctoringSnapshotService {
         if (rec == null) {
             return Map.of("available", false);
         }
-        return Map.of(
-                "available", true,
-                "attemptUuid", rec.attemptUuid(),
-                "employeeCode", rec.employeeCode(),
-                "employeeName", rec.employeeName(),
-                "examTitle", rec.examTitle(),
-                "imageBase64", rec.imageBase64(),
-                "headPosition", rec.headPosition(),
-                "trackingState", rec.trackingState(),
-                "warnings", rec.warnings(),
-                "updatedAt", rec.updatedAt().toString()
-        );
+        int integrity = Math.max(0, 100 - rec.warnings() * 20);
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("available", true);
+        out.put("attemptUuid", rec.attemptUuid());
+        out.put("employeeCode", rec.employeeCode());
+        out.put("employeeName", rec.employeeName());
+        out.put("examTitle", rec.examTitle());
+        out.put("imageBase64", rec.imageBase64());
+        out.put("headPosition", rec.headPosition());
+        out.put("trackingState", rec.trackingState());
+        out.put("warnings", rec.warnings());
+        out.put("integrityScore", integrity);
+        out.put("updatedAt", rec.updatedAt().toString());
+        return out;
     }
 
     public void removeSnapshot(String attemptUuid) {

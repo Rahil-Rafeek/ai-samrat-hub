@@ -1210,29 +1210,35 @@ public class CodeExecutionService {
             List<String> execCmd;
             switch (lang) {
                 case "JAVA" -> {
-                    Files.writeString(tempDir.resolve("Solution.java"), userCode, StandardCharsets.UTF_8);
-                    ProcessResult compile = runProcess(tempDir, List.of("javac", "Solution.java"));
+                    String className = "Solution";
+                    Matcher cm = Pattern.compile("public\\s+class\\s+(\\w+)").matcher(userCode);
+                    if (cm.find()) className = cm.group(1);
+                    String src = userCode.contains("import java.util") ? userCode : "import java.util.*;\n" + userCode;
+                    Files.writeString(tempDir.resolve(className + ".java"), src, StandardCharsets.UTF_8);
+                    ProcessResult compile = runProcess(tempDir, List.of("javac", className + ".java"));
                     if (compile.timedOut) return new ExecutionResult(List.of(), "", "Compilation timed out.", null, true);
                     if (compile.exitCode != 0) return new ExecutionResult(List.of(), "", cleanError(compile.stderr + "\n" + compile.stdout), null, false);
-                    execCmd = List.of("java", "-Xmx128m", "Solution");
+                    execCmd = List.of("java", "-Xmx128m", className);
                 }
                 case "PYTHON" -> {
                     Files.writeString(tempDir.resolve("solution.py"), userCode, StandardCharsets.UTF_8);
                     execCmd = List.of("python3", "solution.py");
                 }
                 case "C" -> {
-                    Files.writeString(tempDir.resolve("solution.c"), userCode, StandardCharsets.UTF_8);
+                    String src = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdbool.h>\n#include <math.h>\n" + userCode;
+                    Files.writeString(tempDir.resolve("solution.c"), src, StandardCharsets.UTF_8);
                     ProcessResult compile = runProcess(tempDir, List.of("gcc", "-O2", "-std=c11", "solution.c", "-o", "sol_c", "-lm"));
                     if (compile.timedOut) return new ExecutionResult(List.of(), "", "Compilation timed out.", null, true);
                     if (compile.exitCode != 0) return new ExecutionResult(List.of(), "", cleanError(compile.stderr + "\n" + compile.stdout), null, false);
-                    execCmd = List.of("./sol_c");
+                    execCmd = List.of(tempDir.resolve("sol_c").toAbsolutePath().toString());
                 }
                 case "CPP" -> {
-                    Files.writeString(tempDir.resolve("solution.cpp"), userCode, StandardCharsets.UTF_8);
+                    String src = "#include <iostream>\n#include <vector>\n#include <string>\n#include <algorithm>\n#include <unordered_map>\n#include <unordered_set>\n#include <cmath>\nusing namespace std;\n" + userCode;
+                    Files.writeString(tempDir.resolve("solution.cpp"), src, StandardCharsets.UTF_8);
                     ProcessResult compile = runProcess(tempDir, List.of("g++", "-O2", "-std=c++17", "solution.cpp", "-o", "sol_cpp"));
                     if (compile.timedOut) return new ExecutionResult(List.of(), "", "Compilation timed out.", null, true);
                     if (compile.exitCode != 0) return new ExecutionResult(List.of(), "", cleanError(compile.stderr + "\n" + compile.stdout), null, false);
-                    execCmd = List.of("./sol_cpp");
+                    execCmd = List.of(tempDir.resolve("sol_cpp").toAbsolutePath().toString());
                 }
                 case "JAVASCRIPT" -> {
                     Files.writeString(tempDir.resolve("solution.js"), userCode, StandardCharsets.UTF_8);
@@ -1246,7 +1252,8 @@ public class CodeExecutionService {
             List<String> outputs = new ArrayList<>();
             StringBuilder allErr = new StringBuilder();
             for (ProblemTestCase tc : cases) {
-                ProcessResult run = runProcessWithStdin(tempDir, execCmd, tc.input());
+                String stdinPayload = tc.input() != null ? (tc.input().endsWith("\n") ? tc.input() : tc.input() + "\n") : "\n";
+                ProcessResult run = runProcessWithStdin(tempDir, execCmd, stdinPayload);
                 if (run.timedOut) return new ExecutionResult(outputs, "", null, "Time Limit Exceeded", true);
                 if (run.exitCode != 0 && !run.stderr.isBlank()) {
                     allErr.append(run.stderr).append("\n");
@@ -1275,7 +1282,8 @@ public class CodeExecutionService {
     }
 
     private ExecutionResult executeJava(Path dir, String problemId, String userCode, List<ProblemTestCase> cases) throws Exception {
-        Files.writeString(dir.resolve("Solution.java"), userCode, StandardCharsets.UTF_8);
+        String javaSrc = userCode.contains("import java.util") ? userCode : "import java.util.*;\n" + userCode;
+        Files.writeString(dir.resolve("Solution.java"), javaSrc, StandardCharsets.UTF_8);
         Files.writeString(dir.resolve("MainRunner.java"), buildJavaRunner(problemId, cases), StandardCharsets.UTF_8);
         ProcessResult compile = runProcess(dir, List.of("javac", "Solution.java", "MainRunner.java"));
         if (compile.timedOut) return new ExecutionResult(List.of(), "", "Compilation timed out.", null, true);
@@ -1296,25 +1304,27 @@ public class CodeExecutionService {
     }
 
     private ExecutionResult executeC(Path dir, String problemId, String userCode, List<ProblemTestCase> cases) throws Exception {
-        String runnerSrc = userCode + "\n\n" + buildCRunner(problemId, cases);
+        String headers = "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdbool.h>\n#include <math.h>\n";
+        String runnerSrc = headers + userCode + "\n\n" + buildCRunner(problemId, cases);
         Files.writeString(dir.resolve("runner.c"), runnerSrc, StandardCharsets.UTF_8);
         ProcessResult compile = runProcess(dir, List.of("gcc", "-O2", "-std=c11", "runner.c", "-o", "sol_c", "-lm"));
         if (compile.timedOut) return new ExecutionResult(List.of(), "", "Compilation timed out.", null, true);
         if (compile.exitCode != 0) return new ExecutionResult(List.of(), "", cleanError(compile.stderr + "\n" + compile.stdout), null, false);
 
-        ProcessResult run = runProcess(dir, List.of("./sol_c"));
+        ProcessResult run = runProcess(dir, List.of(dir.resolve("sol_c").toAbsolutePath().toString()));
         if (run.timedOut) return new ExecutionResult(List.of(), run.stdout, null, "Time Limit Exceeded", true);
         return new ExecutionResult(parseMarkerOutputs(run.stdout), stripMarkers(run.stdout), null, run.exitCode != 0 ? cleanError(run.stderr) : null, false);
     }
 
     private ExecutionResult executeCpp(Path dir, String problemId, String userCode, List<ProblemTestCase> cases) throws Exception {
-        String runnerSrc = userCode + "\n\n" + buildCppRunner(problemId, cases);
+        String headers = "#include <iostream>\n#include <vector>\n#include <string>\n#include <algorithm>\n#include <unordered_map>\n#include <unordered_set>\n#include <stack>\n#include <queue>\n#include <cmath>\n#include <iomanip>\nusing namespace std;\n";
+        String runnerSrc = headers + userCode + "\n\n" + buildCppRunner(problemId, cases);
         Files.writeString(dir.resolve("runner.cpp"), runnerSrc, StandardCharsets.UTF_8);
         ProcessResult compile = runProcess(dir, List.of("g++", "-O2", "-std=c++17", "runner.cpp", "-o", "sol_cpp"));
         if (compile.timedOut) return new ExecutionResult(List.of(), "", "Compilation timed out.", null, true);
         if (compile.exitCode != 0) return new ExecutionResult(List.of(), "", cleanError(compile.stderr + "\n" + compile.stdout), null, false);
 
-        ProcessResult run = runProcess(dir, List.of("./sol_cpp"));
+        ProcessResult run = runProcess(dir, List.of(dir.resolve("sol_cpp").toAbsolutePath().toString()));
         if (run.timedOut) return new ExecutionResult(List.of(), run.stdout, null, "Time Limit Exceeded", true);
         return new ExecutionResult(parseMarkerOutputs(run.stdout), stripMarkers(run.stdout), null, run.exitCode != 0 ? cleanError(run.stderr) : null, false);
     }

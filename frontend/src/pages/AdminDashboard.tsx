@@ -278,18 +278,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
     }
   }, [activeTab]);
 
-  // Poll active participants in Live Proctoring tab
+  // Poll active participants in Live Proctoring tab every 3s
   useEffect(() => {
     if (activeTab !== 'proctoring') return;
     const poll = window.setInterval(() => {
       apiRequest<LiveParticipant[]>('/admin/proctoring/participants')
         .then(setParticipants)
-        .catch(() => { });
-    }, 5000);
+        .catch(() => {});
+    }, 3000);
     return () => clearInterval(poll);
   }, [activeTab]);
 
-  // Poll live candidate camera snapshot when Admin clicks on a candidate
   // Poll live candidate camera snapshot every 500ms (with in-flight guard) when Admin clicks on a candidate
   useEffect(() => {
     if (!inspectedParticipant) {
@@ -302,16 +301,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       inFlight = true;
       apiRequest<any>(`/admin/proctoring/snapshot/${inspectedParticipant.attemptUuid}`)
         .then(setLiveSnapshot)
-        .catch(() => { });
-        .catch(() => { })
-    .finally(() => {
-      inFlight = false;
-    });
-};
-fetchSnap();
-const timer = window.setInterval(fetchSnap, 2000);
-const timer = window.setInterval(fetchSnap, 500);
-return () => clearInterval(timer);
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+    fetchSnap();
+    const timer = window.setInterval(fetchSnap, 500);
+    return () => clearInterval(timer);
   }, [inspectedParticipant]);
 
 const handleToggleExamActive = async (exam: any) => {
@@ -1167,16 +1164,12 @@ return (
                       </td>
                       <td className="p-4 text-center">
                         {ex.active !== false ? (
-                          <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>ACTIVE</span>
                           <span className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                             <span>EXAM IS ONGOING</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                            <span>ENDED</span>
                             <span>EXAM ENDED</span>
                           </span>
                         )}
@@ -2895,8 +2888,18 @@ return (
           </div>
 
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 flex justify-between">
-            <span>Integrity Score: <b className="text-emerald-700">{inspectedParticipant.integrityScore}%</b></span>
-            <span>Warnings: <b className="text-amber-700">{inspectedParticipant.tabSwitchCount}/3 Warnings</b></span>
+            <span>
+              Integrity Score:{' '}
+              <b className="text-emerald-700">
+                {liveSnapshot?.integrityScore ?? inspectedParticipant.integrityScore}%
+              </b>
+            </span>
+            <span>
+              Warnings:{' '}
+              <b className="text-amber-700">
+                {liveSnapshot?.warnings ?? inspectedParticipant.tabSwitchCount}/3 Warnings
+              </b>
+            </span>
             <span>Policy Limit: <b className="text-blue-700">3 Allowed</b></span>
           </div>
         </div>

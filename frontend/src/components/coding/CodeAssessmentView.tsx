@@ -140,7 +140,6 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
   const absenceStreakRef = useRef<number>(0);
   const lookingAwayStreakRef = useRef<number>(0);
   const faceTrackerRef = useRef<number | null>(null);
-  const prevLumaRef = useRef<Uint8Array | null>(null);
   const lastViolationAtRef = useRef<number>(0);
   const finalizedRef = useRef<boolean>(false);
   const remainingSecondsRef = useRef<number>(EXAM_DURATION_SECONDS);
@@ -268,7 +267,7 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
     (reason: string) => {
       if (!isCandidate || !examStarted || finalizedRef.current) return;
       const now = Date.now();
-      if (now - lastViolationAtRef.current < 4500) return;
+      if (now - lastViolationAtRef.current < 8000) return;
       lastViolationAtRef.current = now;
 
       setWarnings((prev) => {
@@ -308,7 +307,6 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
 
         let inBoxSkinCount = 0;
         let inBoxTotalPixels = 0;
-        let outBoxSkinCount = 0;
         let leftOuterSkinCount = 0;
         let leftOuterTotal = 0;
         let rightOuterSkinCount = 0;
@@ -317,150 +315,117 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
         let sumY = 0;
         let phoneGlarePixels = 0;
         let lowerZonePixels = 0;
-        let motionPixels = 0;
 
-        const currLuma = new Uint8Array(160 * 120);
-        const prevLuma = prevLumaRef.current;
-
-        // Green box corresponds to x in [32..128], y in [17..103]
         // Green box corresponds to x in [34..126], y in [18..100]
         for (let y = 8; y < 114; y++) {
-          for (let x = 8; x < 152; x++) {
-            for (let x = 4; x < 156; x++) {
-              const pIdx = y * 160 + x;
-              const idx = pIdx * 4;
-              const r = data[idx];
-              const g = data[idx + 1];
-              const b = data[idx + 2];
-              const luma = (r * 3 + g * 6 + b) / 10;
-              currLuma[pIdx] = luma;
-              if (prevLuma && Math.abs(luma - prevLuma[pIdx]) > 28) {
-                motionPixels++;
+          for (let x = 4; x < 156; x++) {
+            const pIdx = y * 160 + x;
+            const idx = pIdx * 4;
+            const r = data[idx];
+            const g = data[idx + 1];
+            const b = data[idx + 2];
+
+            const isSkin =
+              r > 45 && g > 30 && b > 15 &&
+              r > g && r > b &&
+              (r - g) >= 8 && (r - b) >= 8 &&
+              Math.max(r, g, b) - Math.min(r, g, b) >= 12;
+
+            const inGreenBox = x >= 34 && x <= 126 && y >= 18 && y <= 100;
+            if (inGreenBox) {
+              inBoxTotalPixels++;
+              if (isSkin) {
+                inBoxSkinCount++;
+                sumX += x;
+                sumY += y;
               }
+            } else if (x < 28 && y >= 16 && y <= 100) {
+              leftOuterTotal++;
+              if (isSkin) leftOuterSkinCount++;
+            } else if (x > 132 && y >= 16 && y <= 100) {
+              rightOuterTotal++;
+              if (isSkin) rightOuterSkinCount++;
+            }
 
-              const isSkin =
-                r > 45 && g > 30 && b > 15 &&
-                r > g && r > b &&
-                (r - g) >= 8 && (r - b) >= 8 &&
-                Math.max(r, g, b) - Math.min(r, g, b) >= 12;
-              const inGreenBox = x >= 34 && x <= 126 && y >= 18 && y <= 100;
-              if (inGreenBox) {
-                inBoxTotalPixels++;
-                if (isSkin) {
-                  inBoxSkinCount++;
-                  sumX += x;
-                  sumY += y;
-                }
-              } else if (isSkin) {
-                outBoxSkinCount++;
-              } else if (x < 30 && y >= 14 && y <= 104) {
-                leftOuterTotal++;
-                if (isSkin) leftOuterSkinCount++;
-              } else if (x > 130 && y >= 14 && y <= 104) {
-                rightOuterTotal++;
-                if (isSkin) rightOuterSkinCount++;
+            // Detect bright phone screen glare in lower hand/desk region (y >= 68)
+            if (y >= 68 && x >= 24 && x <= 136) {
+              lowerZonePixels++;
+              if ((b > 205 && r > 180 && g > 180 && b - r >= 12) || (r > 240 && g > 240 && b > 240)) {
+                phoneGlarePixels++;
               }
+            }
+          }
+        }
 
-              // Detect bright phone screen glare in lower hand/desk region (y >= 68)
-              if (y >= 68 && x >= 24 && x <= 136) {
-                // Detect bright phone screen glare in lower hand/desk region (y >= 62)
-                if (y >= 62 && x >= 22 && x <= 138) {
-                  lowerZonePixels++;
-                  if ((b > 205 && r > 180 && g > 180 && b - r >= 12) || (r > 240 && g > 240 && b > 240)) {
-                    if ((b > 195 && r > 170 && g > 170 && b - r >= 10) || (r > 235 && g > 235 && b > 235)) {
-                      phoneGlarePixels++;
-                    }
-                  }
+        const inBoxRatio = inBoxTotalPixels > 0 ? inBoxSkinCount / inBoxTotalPixels : 0;
+        const leftOuterRatio = leftOuterTotal > 0 ? leftOuterSkinCount / leftOuterTotal : 0;
+        const rightOuterRatio = rightOuterTotal > 0 ? rightOuterSkinCount / rightOuterTotal : 0;
+        const phoneGlareRatio = lowerZonePixels > 0 ? phoneGlarePixels / lowerZonePixels : 0;
+
+        // Optional Chrome FaceDetector check for multiple persons
+        if (typeof (window as any).FaceDetector === 'function') {
+          try {
+            const fd = new (window as any).FaceDetector({ fastMode: true, maxDetectedFaces: 5 });
+            fd.detect(off)
+              .then((faces: any[]) => {
+                if (Array.isArray(faces) && faces.length > 1) {
+                  trackingStateRef.current = 'LOOKING_AWAY';
+                  setHeadPositionStatus('Multiple Persons Detected!');
+                  registerViolation('Multiple persons detected in camera frame. Only the candidate is permitted.');
                 }
-              }
-              prevLumaRef.current = currLuma;
+              })
+              .catch(() => {});
+          } catch {}
+        }
 
-              const inBoxRatio = inBoxTotalPixels > 0 ? inBoxSkinCount / inBoxTotalPixels : 0;
-              const leftOuterRatio = leftOuterTotal > 0 ? leftOuterSkinCount / leftOuterTotal : 0;
-              const rightOuterRatio = rightOuterTotal > 0 ? rightOuterSkinCount / rightOuterTotal : 0;
-              const phoneGlareRatio = lowerZonePixels > 0 ? phoneGlarePixels / lowerZonePixels : 0;
-              const motionRatio = motionPixels / (144 * 106);
-              const motionRatio = motionPixels / (152 * 106);
-
-              if (inBoxRatio < 0.08 || outBoxSkinCount > inBoxSkinCount * 0.95) {
-                // Optional Chrome FaceDetector check for multiple faces
-                if (typeof (window as any).FaceDetector === 'function') {
-                  try {
-                    const fd = new (window as any).FaceDetector({ fastMode: true, maxDetectedFaces: 5 });
-                    fd.detect(off)
-                      .then((faces: any[]) => {
-                        if (Array.isArray(faces) && faces.length > 1) {
-                          trackingStateRef.current = 'LOOKING_AWAY';
-                          setHeadPositionStatus('Multiple Persons Detected!');
-                          registerViolation('Multiple persons detected in camera frame. Only the candidate is permitted.');
-                        }
-                      })
-                      .catch(() => { });
-                  } catch {
-                    // ignore if FaceDetector unsupported
-                  }
-                }
-
-                if (leftOuterRatio > 0.11 || rightOuterRatio > 0.11) {
-                  lookingAwayStreakRef.current += 1;
-                  if (lookingAwayStreakRef.current >= 2) {
-                    trackingStateRef.current = 'LOOKING_AWAY';
-                    setHeadPositionStatus('Other Person Detected!');
-                    lookingAwayStreakRef.current = 0;
-                    registerViolation('Another person detected in camera frame. Only the exam candidate may be present.');
-                  }
-                } else if (inBoxRatio < 0.08) {
-                  absenceStreakRef.current += 1;
-                  lookingAwayStreakRef.current = 0;
-                  if (absenceStreakRef.current >= 2) {
-                    trackingStateRef.current = 'ABSENT';
-                    setHeadPositionStatus('Outside Green Box / Absent');
-                    absenceStreakRef.current = 0;
-                    registerViolation('Candidate moved out of the green box or left camera frame');
-                  }
-                } else if (phoneGlareRatio > 0.14) {
-                } else if (phoneGlareRatio > 0.08) {
-                  lookingAwayStreakRef.current += 1;
-                  if (lookingAwayStreakRef.current >= 2) {
-                    trackingStateRef.current = 'LOOKING_AWAY';
-                    setHeadPositionStatus('Mobile / Device Glare Detected');
-                    setHeadPositionStatus('Mobile / Gadget Detected');
-                    lookingAwayStreakRef.current = 0;
-                    registerViolation('Prohibited mobile device / bright screen detected in frame');
-                    registerViolation('Prohibited mobile phone or electronic gadget detected in frame');
-                  }
-                } else if (motionRatio > 0.28) {
-                  lookingAwayStreakRef.current += 1;
-                  if (lookingAwayStreakRef.current >= 2) {
-                    trackingStateRef.current = 'LOOKING_AWAY';
-                    setHeadPositionStatus('Excessive Movement Detected');
-                    lookingAwayStreakRef.current = 0;
-                    registerViolation('Excessive movement detected: Please stay steady inside the green box');
-                  }
-                } else {
-                  absenceStreakRef.current = 0;
-                  const normX = (sumX / inBoxSkinCount) / 160;
-                  const normY = (sumY / inBoxSkinCount) / 120;
-                  if (normX < 0.34 || normX > 0.66 || normY < 0.25 || normY > 0.68) {
-                    if (normX < 0.34 || normX > 0.66 || normY < 0.25 || normY > 0.65) {
-                      lookingAwayStreakRef.current += 1;
-                      if (lookingAwayStreakRef.current >= 2) {
-                        trackingStateRef.current = 'LOOKING_AWAY';
-                        setHeadPositionStatus('Moving Out of Box • Warning');
-                        lookingAwayStreakRef.current = 0;
-                        registerViolation('Head movement / looking down detected outside center green box');
-                        registerViolation('Head movement / looking down at gadget detected outside center green box');
-                      }
-                    } else {
-                      lookingAwayStreakRef.current = 0;
-                      trackingStateRef.current = 'FOCUSED';
-                      setHeadPositionStatus('Center • Focused');
-                    }
-                  }
-                } catch {
-                  // ignore transient frame read errors
-                }
-              }, 750);
+        // Calibrated thresholds so brief movements (like adjusting hair) do NOT false-trigger
+        if (leftOuterRatio > 0.22 || rightOuterRatio > 0.22) {
+          lookingAwayStreakRef.current += 1;
+          if (lookingAwayStreakRef.current >= 4) {
+            trackingStateRef.current = 'LOOKING_AWAY';
+            setHeadPositionStatus('Other Person Detected!');
+            lookingAwayStreakRef.current = 0;
+            registerViolation('Another person detected in camera frame. Only the exam candidate may be present.');
+          }
+        } else if (inBoxRatio < 0.045) {
+          absenceStreakRef.current += 1;
+          lookingAwayStreakRef.current = 0;
+          if (absenceStreakRef.current >= 5) {
+            trackingStateRef.current = 'ABSENT';
+            setHeadPositionStatus('Outside Green Box / Absent');
+            absenceStreakRef.current = 0;
+            registerViolation('Candidate moved out of the green box or left camera frame');
+          }
+        } else if (phoneGlareRatio > 0.16) {
+          lookingAwayStreakRef.current += 1;
+          if (lookingAwayStreakRef.current >= 4) {
+            trackingStateRef.current = 'LOOKING_AWAY';
+            setHeadPositionStatus('Mobile / Gadget Detected');
+            lookingAwayStreakRef.current = 0;
+            registerViolation('Prohibited mobile phone or electronic gadget detected in frame');
+          }
+        } else {
+          absenceStreakRef.current = 0;
+          const normX = (sumX / inBoxSkinCount) / 160;
+          const normY = (sumY / inBoxSkinCount) / 120;
+          if (normX < 0.26 || normX > 0.74 || normY < 0.18 || normY > 0.76) {
+            lookingAwayStreakRef.current += 1;
+            if (lookingAwayStreakRef.current >= 4) {
+              trackingStateRef.current = 'LOOKING_AWAY';
+              setHeadPositionStatus('Moving Out of Box • Warning');
+              lookingAwayStreakRef.current = 0;
+              registerViolation('Sustained head movement / looking away outside center green box');
+            }
+          } else {
+            lookingAwayStreakRef.current = 0;
+            trackingStateRef.current = 'FOCUSED';
+            setHeadPositionStatus('Center • Focused');
+          }
+        }
+      } catch {
+        // ignore transient frame read errors
+      }
+    }, 750);
 
     const drawFaceBox = () => {
       const canvas = canvasRef.current;
@@ -536,7 +501,6 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
 
     drawFaceBox();
 
-    // Periodic Live Camera Snapshot Upload for Admin Live Proctoring Wall
     // Low-latency Live Camera Snapshot Upload (2 FPS, reusable canvas, in-flight guard)
     const snapCanvas = document.createElement('canvas');
     snapCanvas.width = 240;
@@ -548,16 +512,6 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
       if (snapInFlight) return;
       try {
         const video = videoRef.current;
-        if (!video || video.readyState < 2 || video.videoWidth === 0 || !codingAttemptUuidRef.current) return;
-        const snapCanvas = document.createElement('canvas');
-        snapCanvas.width = 320;
-        snapCanvas.height = 240;
-        const sctx = snapCanvas.getContext('2d');
-        if (!sctx) return;
-        sctx.translate(320, 0);
-        sctx.scale(-1, 1);
-        sctx.drawImage(video, 0, 0, 320, 240);
-        const imageBase64 = snapCanvas.toDataURL('image/jpeg', 0.45);
         if (!video || video.readyState < 2 || video.videoWidth === 0 || !codingAttemptUuidRef.current || !sctx) return;
         snapInFlight = true;
         sctx.save();
@@ -577,43 +531,38 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
               trackingStateRef.current === 'ABSENT'
                 ? 'Outside Green Box / Absent'
                 : trackingStateRef.current === 'LOOKING_AWAY'
-                  ? 'Moving Out of Box • Warning'
-                    ? 'Warning • Movement / Person / Gadget'
-                    : 'Center • Focused',
+                ? 'Warning • Movement / Person / Gadget'
+                : 'Center • Focused',
             trackingState: trackingStateRef.current,
             warnings: warningsRef.current,
           }),
-        }).catch(() => { });
-      })
-      .catch(() => { })
-      .finally(() => {
+        })
+          .catch(() => {})
+          .finally(() => {
+            snapInFlight = false;
+          });
+      } catch {
         snapInFlight = false;
-      });
-  } catch {
-    // ignore snapshot errors
-    snapInFlight = false;
-  }
-}, 2500);
+      }
     }, 500);
 
-// Poll Admin Exam Start/End state every 8s so ending exam stops active candidates
-const examStatusInterval = window.setInterval(() => {
-  apiRequest<{ active: boolean }>('/coding/status')
-    .then((res) => {
-      if (res && res.active === false) {
-        finalizeAndLogout('Coding assessment has been ended by the Administrator.');
-      }
-    })
-    .catch(() => { });
-}, 8000);
+    // Poll Admin Exam Start/End state every 8s so ending exam stops active candidates
+    const examStatusInterval = window.setInterval(() => {
+      apiRequest<{ active: boolean }>('/coding/status')
+        .then((res) => {
+          if (res && res.active === false) {
+            finalizeAndLogout('Coding assessment has been ended by the Administrator.');
+          }
+        })
+        .catch(() => {});
+    }, 8000);
 
-return () => {
-  clearInterval(detectorInterval);
-  clearInterval(snapshotInterval);
-  clearInterval(examStatusInterval);
-  if (faceTrackerRef.current) cancelAnimationFrame(faceTrackerRef.current);
-};
-  }, [isCandidate, examStarted, registerViolation, user]);
+    return () => {
+      clearInterval(detectorInterval);
+      clearInterval(snapshotInterval);
+      clearInterval(examStatusInterval);
+      if (faceTrackerRef.current) cancelAnimationFrame(faceTrackerRef.current);
+    };
   }, [isCandidate, examStarted, registerViolation, finalizeAndLogout, user]);
 
 // Strict Anti-Malpractice Listeners (Tab switch, Blur, Fullscreen Exit, PrintScreen, DevTools, Copy/Paste)

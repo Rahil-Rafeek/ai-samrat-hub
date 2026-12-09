@@ -416,34 +416,37 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                     } catch { }
                   }
 
-                  // Check 1: Other person detected or Candidate moved out of green box
-                  if (leftOuterRatio > 0.11 || rightOuterRatio > 0.11) {
+                  // Check 1: Other person detected or Candidate moved out of green box (calibrated to avoid false triggers)
+                  if (leftOuterRatio > 0.22 || rightOuterRatio > 0.22) {
                     lookingAwayStreakRef.current += 1;
-                    if (lookingAwayStreakRef.current >= 2) {
+                    if (lookingAwayStreakRef.current >= 4) {
                       trackingStateRef.current = 'LOOKING_AWAY';
                       setHeadPositionStatus('Other Person Detected!');
+                      lookingAwayStreakRef.current = 0;
                       reportViolation('UNUSUAL_MOVEMENT', 'Another person detected in camera frame. Only the exam candidate may be present.');
                     }
-                  } else if (skinRatio < 0.08) {
+                  } else if (skinRatio < 0.045) {
                     absenceStreakRef.current += 1;
                     lookingAwayStreakRef.current = 0;
 
-                    if (absenceStreakRef.current >= 2) {
+                    if (absenceStreakRef.current >= 5) {
                       trackingStateRef.current = 'ABSENT';
                       setHeadPositionStatus('Outside Green Box / Absent');
+                      absenceStreakRef.current = 0;
                       reportViolation(
                         'FACE_NOT_DETECTED',
                         'Candidate moved out of the green box or face not detected.'
                       );
                     }
-                  } else if (phoneGlareRatio > 0.08) {
+                  } else if (phoneGlareRatio > 0.16) {
                     lookingAwayStreakRef.current += 1;
-                    if (lookingAwayStreakRef.current >= 2) {
+                    if (lookingAwayStreakRef.current >= 4) {
                       trackingStateRef.current = 'LOOKING_AWAY';
                       setHeadPositionStatus('Mobile / Gadget Detected');
+                      lookingAwayStreakRef.current = 0;
                       reportViolation(
                         'UNUSUAL_MOVEMENT',
-              'Prohibited mobile phone or electronic gadget detected in frame.'
+                        'Prohibited mobile phone or electronic gadget detected in frame.'
                       );
                     }
                   } else {
@@ -452,25 +455,26 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                     const normX = (sumX / inBoxSkinCount) / 160;
                     const normY = (sumY / inBoxSkinCount) / 120;
 
-                    // Check 2: Looking Away / Looking Down / Head Moved Outside Center
-                      if (normX < 0.34 || normX > 0.66 || normY < 0.25 || normY > 0.65) {
-                        lookingAwayStreakRef.current += 1;
+                    // Check 2: Sustained Looking Away / Head Moved Outside Center
+                    if (normX < 0.26 || normX > 0.74 || normY < 0.18 || normY > 0.76) {
+                      lookingAwayStreakRef.current += 1;
 
-                        if (lookingAwayStreakRef.current >= 2) {
-                          trackingStateRef.current = 'LOOKING_AWAY';
-                          setHeadPositionStatus('Moving Out of Box • Warning');
-                          reportViolation(
-                            'UNUSUAL_MOVEMENT',
-                'Head movement / looking down at gadget detected outside center green box.'
-                          );
-                        }
-                      } else {
-                        // Normal Focused State
+                      if (lookingAwayStreakRef.current >= 4) {
+                        trackingStateRef.current = 'LOOKING_AWAY';
+                        setHeadPositionStatus('Moving Out of Box • Warning');
                         lookingAwayStreakRef.current = 0;
-                        trackingStateRef.current = 'FOCUSED';
-                        setHeadPositionStatus('Center • Focused');
+                        reportViolation(
+                          'UNUSUAL_MOVEMENT',
+                          'Sustained head movement / looking away detected outside center green box.'
+                        );
                       }
+                    } else {
+                      // Normal Focused State
+                      lookingAwayStreakRef.current = 0;
+                      trackingStateRef.current = 'FOCUSED';
+                      setHeadPositionStatus('Center • Focused');
                     }
+                  }
                   } catch (err) {
                     console.error('Frame analysis error:', err);
                   }
@@ -603,7 +607,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                       ? 'Warning • Movement / Person / Gadget'
                       : 'Center • Focused',
             trackingState: trackingStateRef.current,
-            warnings: 0,
+            warnings: violationCount,
           }),
       })
       .catch(() => { })
