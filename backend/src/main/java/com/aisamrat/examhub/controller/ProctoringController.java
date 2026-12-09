@@ -1,5 +1,7 @@
 package com.aisamrat.examhub.controller;
 
+import com.aisamrat.examhub.enums.AttemptStatus;
+import com.aisamrat.examhub.repository.ExaminationAttemptRepository;
 import com.aisamrat.examhub.service.ProctoringSnapshotService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -12,9 +14,13 @@ import java.util.Map;
 public class ProctoringController {
 
     private final ProctoringSnapshotService snapshotService;
+    private final ExaminationAttemptRepository attemptRepository;
 
-    public ProctoringController(ProctoringSnapshotService snapshotService) {
+    public ProctoringController(
+            ProctoringSnapshotService snapshotService,
+            ExaminationAttemptRepository attemptRepository) {
         this.snapshotService = snapshotService;
+        this.attemptRepository = attemptRepository;
     }
 
     @PostMapping("/snapshot")
@@ -32,6 +38,17 @@ public class ProctoringController {
                 attemptUuid, employeeCode, employeeName, examTitle,
                 imageBase64, headPosition, trackingState, warnings
         );
+
+        if (!attemptUuid.isBlank()) {
+            attemptRepository.findByAttemptUuid(attemptUuid).ifPresent(attempt -> {
+                if (attempt.getStatus() == AttemptStatus.IN_PROGRESS && attempt.getTabSwitchViolations() != warnings) {
+                    attempt.setTabSwitchViolations(warnings);
+                    attempt.setIntegrityScore(Math.max(0.0, 100.0 - warnings * 20.0));
+                    attemptRepository.save(attempt);
+                }
+            });
+        }
+
         return ResponseEntity.ok(Map.of("success", true));
     }
 }

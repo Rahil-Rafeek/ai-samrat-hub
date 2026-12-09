@@ -87,6 +87,11 @@ public class DataInitializerService implements CommandLineRunner {
         // 2. Seed Admin account (and demo employee only for JUnit 'test' profile)
         seedUsersAndEmployees(isTestProfile);
 
+        // 2B. Seed Shortlisted Coding Round Students from classpath JSON if missing
+        if (!isTestProfile) {
+            seedShortlistedCodingStudents();
+        }
+
         // 3. Seed Subjects
         seedSubjects();
 
@@ -156,6 +161,53 @@ public class DataInitializerService implements CommandLineRunner {
             emp.setAssignedExamIds("ALL");
             employeeRepository.save(emp);
             log.info("Seeded single example Employee: employee@aisamrat.com");
+        }
+    }
+
+    private void seedShortlistedCodingStudents() {
+        try {
+            ClassPathResource res = new ClassPathResource("seed/coding_round_students.json");
+            if (!res.exists()) return;
+            try (InputStream is = res.getInputStream()) {
+                List<Map<String, Object>> list = objectMapper.readValue(is, new TypeReference<>() {});
+                int created = 0;
+                for (Map<String, Object> item : list) {
+                    String email = asString(item.get("email"));
+                    String code = asString(item.get("employeeCode"));
+                    String fullName = asString(item.get("fullName"));
+                    String password = asString(item.get("password"));
+                    if (email == null || email.isBlank() || password == null || password.isBlank()) continue;
+                    if (userRepository.findByEmail(email).isPresent()) continue;
+
+                    String username = (code != null && !code.isBlank() ? code : email.split("@")[0])
+                            .toLowerCase().replaceAll("[^a-z0-9]", "");
+                    if (userRepository.existsByUsername(username)) {
+                        username = username + "_" + (created + 1);
+                    }
+
+                    User u = new User(username, passwordEncoder.encode(password), fullName != null ? fullName : email, email, Role.EMPLOYEE);
+                    u.setEnabled(true);
+                    u = userRepository.save(u);
+
+                    Employee emp = new Employee(
+                            u,
+                            code != null && !code.isBlank() ? code : username.toUpperCase(),
+                            asStringOrDefault(item.get("department"), "CSE & Allied"),
+                            asStringOrDefault(item.get("designation"), "Candidate"),
+                            ""
+                    );
+                    emp.setAccountStatus(AccountStatus.ACTIVE);
+                    emp.setExamEligibility(ExamEligibility.ELIGIBLE);
+                    emp.setAssignedExamIds("ALL");
+                    employeeRepository.save(emp);
+                    created++;
+                }
+                if (created > 0) {
+                    log.info("Seeded {} shortlisted coding round student(s) from seed/coding_round_students.json.", created);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Notice seeding shortlisted coding students: {}", e.getMessage());
         }
     }
 
