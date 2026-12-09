@@ -140,6 +140,7 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
   const absenceStreakRef = useRef<number>(0);
   const lookingAwayStreakRef = useRef<number>(0);
   const faceTrackerRef = useRef<number | null>(null);
+  const prevLumaRef = useRef<Uint8Array | null>(null);
   const lastViolationAtRef = useRef<number>(0);
   const finalizedRef = useRef<boolean>(false);
   const remainingSecondsRef = useRef<number>(EXAM_DURATION_SECONDS);
@@ -267,7 +268,7 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
     (reason: string) => {
       if (!isCandidate || !examStarted || finalizedRef.current) return;
       const now = Date.now();
-      if (now - lastViolationAtRef.current < 1200) return;
+      if (now - lastViolationAtRef.current < 4500) return;
       lastViolationAtRef.current = now;
 
       setWarnings((prev) => {
@@ -305,56 +306,100 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
         octx.drawImage(video, 0, 0, 160, 120);
         const data = octx.getImageData(0, 0, 160, 120).data;
 
-        let skinPixelCount = 0;
         let inBoxSkinCount = 0;
         let inBoxTotalPixels = 0;
+        let outBoxSkinCount = 0;
         let sumX = 0;
         let sumY = 0;
+        let phoneGlarePixels = 0;
+        let lowerZonePixels = 0;
+        let motionPixels = 0;
 
-        // Green box corresponds to x in [20%..80%] => [32..128], y in [14%..86%] => [17..103]
-        for (let y = 8; y < 112; y++) {
-          for (let x = 12; x < 148; x++) {
-            const idx = (y * 160 + x) * 4;
+        const currLuma = new Uint8Array(160 * 120);
+        const prevLuma = prevLumaRef.current;
+
+        // Green box corresponds to x in [32..128], y in [17..103]
+        for (let y = 8; y < 114; y++) {
+          for (let x = 8; x < 152; x++) {
+            const pIdx = y * 160 + x;
+            const idx = pIdx * 4;
             const r = data[idx];
             const g = data[idx + 1];
             const b = data[idx + 2];
+            const luma = (r * 3 + g * 6 + b) / 10;
+            currLuma[pIdx] = luma;
+            if (prevLuma && Math.abs(luma - prevLuma[pIdx]) > 28) {
+              motionPixels++;
+            }
+
             const isSkin =
               r > 45 && g > 30 && b > 15 &&
               r > g && r > b &&
               (r - g) >= 8 && (r - b) >= 8 &&
               Math.max(r, g, b) - Math.min(r, g, b) >= 12;
-            const inGreenBox = x >= 32 && x <= 128 && y >= 17 && y <= 103;
-            if (inGreenBox) inBoxTotalPixels++;
-            if (isSkin) {
-              skinPixelCount++;
-              sumX += x;
-              sumY += y;
-              if (inGreenBox) inBoxSkinCount++;
+            const inGreenBox = x >= 34 && x <= 126 && y >= 18 && y <= 100;
+            if (inGreenBox) {
+              inBoxTotalPixels++;
+              if (isSkin) {
+                inBoxSkinCount++;
+                sumX += x;
+                sumY += y;
+              }
+            } else if (isSkin) {
+              outBoxSkinCount++;
+            }
+
+            // Detect bright phone screen glare in lower hand/desk region (y >= 68)
+            if (y >= 68 && x >= 24 && x <= 136) {
+              lowerZonePixels++;
+              if ((b > 205 && r > 180 && g > 180 && b - r >= 12) || (r > 240 && g > 240 && b > 240)) {
+                phoneGlarePixels++;
+              }
             }
           }
         }
+        prevLumaRef.current = currLuma;
 
         const inBoxRatio = inBoxTotalPixels > 0 ? inBoxSkinCount / inBoxTotalPixels : 0;
-        if (inBoxRatio < 0.045 || skinPixelCount === 0) {
+        const phoneGlareRatio = lowerZonePixels > 0 ? phoneGlarePixels / lowerZonePixels : 0;
+        const motionRatio = motionPixels / (144 * 106);
+
+        if (inBoxRatio < 0.08 || outBoxSkinCount > inBoxSkinCount * 0.95) {
           absenceStreakRef.current += 1;
           lookingAwayStreakRef.current = 0;
-          if (absenceStreakRef.current >= 3) {
+          if (absenceStreakRef.current >= 2) {
             trackingStateRef.current = 'ABSENT';
             setHeadPositionStatus('Outside Green Box / Absent');
             absenceStreakRef.current = 0;
-            registerViolation('Candidate moved out of green box or face not detected');
+            registerViolation('Candidate moved out of the green box or left camera frame');
+          }
+        } else if (phoneGlareRatio > 0.14) {
+          lookingAwayStreakRef.current += 1;
+          if (lookingAwayStreakRef.current >= 2) {
+            trackingStateRef.current = 'LOOKING_AWAY';
+            setHeadPositionStatus('Mobile / Device Glare Detected');
+            lookingAwayStreakRef.current = 0;
+            registerViolation('Prohibited mobile device / bright screen detected in frame');
+          }
+        } else if (motionRatio > 0.28) {
+          lookingAwayStreakRef.current += 1;
+          if (lookingAwayStreakRef.current >= 2) {
+            trackingStateRef.current = 'LOOKING_AWAY';
+            setHeadPositionStatus('Excessive Movement Detected');
+            lookingAwayStreakRef.current = 0;
+            registerViolation('Excessive movement detected: Please stay steady inside the green box');
           }
         } else {
           absenceStreakRef.current = 0;
-          const normX = (sumX / skinPixelCount) / 160;
-          const normY = (sumY / skinPixelCount) / 120;
-          if (normX < 0.28 || normX > 0.72 || normY < 0.20 || normY > 0.80) {
+          const normX = (sumX / inBoxSkinCount) / 160;
+          const normY = (sumY / inBoxSkinCount) / 120;
+          if (normX < 0.34 || normX > 0.66 || normY < 0.25 || normY > 0.68) {
             lookingAwayStreakRef.current += 1;
             if (lookingAwayStreakRef.current >= 2) {
               trackingStateRef.current = 'LOOKING_AWAY';
               setHeadPositionStatus('Moving Out of Box • Warning');
               lookingAwayStreakRef.current = 0;
-              registerViolation('Movement detected: Please stay centered inside the green box');
+              registerViolation('Head movement / looking down detected outside center green box');
             }
           } else {
             lookingAwayStreakRef.current = 0;

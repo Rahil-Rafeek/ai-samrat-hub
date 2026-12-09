@@ -352,10 +352,13 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
         const roiYMin = Math.floor(120 * 0.12);
         const roiYMax = Math.floor(120 * 0.88);
 
-        let skinPixelCount = 0;
+        let inBoxSkinCount = 0;
+        let outBoxSkinCount = 0;
         let sumX = 0;
         let sumY = 0;
         let totalRoiPixels = 0;
+        let phoneGlarePixels = 0;
+        let lowerZonePixels = 0;
 
         for (let y = roiYMin; y < roiYMax; y++) {
           for (let x = roiXMin; x < roiXMax; x++) {
@@ -371,46 +374,69 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               (r - g) >= 8 && (r - b) >= 8 &&
               Math.max(r, g, b) - Math.min(r, g, b) >= 12;
 
-            if (isSkin) {
-              skinPixelCount++;
-              sumX += x;
-              sumY += y;
+            const inGreenBox = x >= 34 && x <= 126 && y >= 18 && y <= 100;
+            if (inGreenBox) {
+              totalRoiPixels++;
+              if (isSkin) {
+                inBoxSkinCount++;
+                sumX += x;
+                sumY += y;
+              }
+            } else if (isSkin) {
+              outBoxSkinCount++;
             }
-            totalRoiPixels++;
+
+            if (y >= 68 && x >= 24 && x <= 136) {
+              lowerZonePixels++;
+              if ((b > 205 && r > 180 && g > 180 && b - r >= 12) || (r > 240 && g > 240 && b > 240)) {
+                phoneGlarePixels++;
+              }
+            }
           }
         }
 
-        const skinRatio = totalRoiPixels > 0 ? skinPixelCount / totalRoiPixels : 0;
+        const skinRatio = totalRoiPixels > 0 ? inBoxSkinCount / totalRoiPixels : 0;
+        const phoneGlareRatio = lowerZonePixels > 0 ? phoneGlarePixels / lowerZonePixels : 0;
 
-        // Check 1: Candidate Face Absent / Obstructed (skin ratio < 4.5% in ROI)
-        if (skinRatio < 0.045) {
+        // Check 1: Candidate Face Absent / Moved Out of Green Box
+        if (skinRatio < 0.08 || outBoxSkinCount > inBoxSkinCount * 0.95) {
           absenceStreakRef.current += 1;
           lookingAwayStreakRef.current = 0;
 
-          if (absenceStreakRef.current >= 3) { // ~2.2s absent
+          if (absenceStreakRef.current >= 2) {
             trackingStateRef.current = 'ABSENT';
-            setHeadPositionStatus('Face Absent / Obstructed');
+            setHeadPositionStatus('Outside Green Box / Absent');
             reportViolation(
               'FACE_NOT_DETECTED',
-              'Candidate face not detected in camera frame. Please face screen directly.'
+              'Candidate moved out of the green box or face not detected.'
+            );
+          }
+        } else if (phoneGlareRatio > 0.14) {
+          lookingAwayStreakRef.current += 1;
+          if (lookingAwayStreakRef.current >= 2) {
+            trackingStateRef.current = 'LOOKING_AWAY';
+            setHeadPositionStatus('Mobile / Device Glare Detected');
+            reportViolation(
+              'UNUSUAL_MOVEMENT',
+              'Prohibited mobile device / bright screen detected in frame.'
             );
           }
         } else {
           // Candidate Face is Present
           absenceStreakRef.current = 0;
-          const centroidX = sumX / skinPixelCount;
-          const normX = centroidX / 160;
+          const normX = (sumX / inBoxSkinCount) / 160;
+          const normY = (sumY / inBoxSkinCount) / 120;
 
-          // Check 2: Looking Away / Head Turned (Centroid shifted beyond 30% from center)
-          if (normX < 0.32 || normX > 0.68) {
+          // Check 2: Looking Away / Looking Down / Head Moved Outside Center
+          if (normX < 0.34 || normX > 0.66 || normY < 0.25 || normY > 0.68) {
             lookingAwayStreakRef.current += 1;
 
-            if (lookingAwayStreakRef.current >= 2) { // ~1.5s looking away
+            if (lookingAwayStreakRef.current >= 2) {
               trackingStateRef.current = 'LOOKING_AWAY';
-              setHeadPositionStatus('Looking Away • Warning');
+              setHeadPositionStatus('Moving Out of Box • Warning');
               reportViolation(
                 'UNUSUAL_MOVEMENT',
-                'Candidate turned head or looked away from examination workspace.'
+                'Head movement / looking down detected outside center green box.'
               );
             }
           } else {

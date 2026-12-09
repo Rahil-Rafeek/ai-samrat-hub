@@ -157,6 +157,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   // Audit Logs & Start/End Exam Controls
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [auditSearch, setAuditSearch] = useState<string>('');
+  const [auditViewMode, setAuditViewMode] = useState<'10MIN' | 'RAW'>('10MIN');
   const [codingExamActive, setCodingExamActive] = useState<boolean>(true);
   const [togglingExamId, setTogglingExamId] = useState<number | 'CODING' | null>(null);
 
@@ -2635,7 +2636,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 Immutable audit trail of exam start/stop events, credential resets, exam assignments, and score updates.
               </p>
             </div>
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setAuditViewMode('10MIN')}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+                    auditViewMode === '10MIN' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  10-Min Intervals
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuditViewMode('RAW')}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+                    auditViewMode === 'RAW' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Raw Events
+                </button>
+              </div>
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                 <input
@@ -2643,7 +2664,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                   value={auditSearch}
                   onChange={(e) => setAuditSearch(e.target.value)}
                   placeholder="Search action, actor, or details..."
-                  className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 w-64 focus:outline-none focus:border-blue-500"
+                  className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-800 w-60 focus:outline-none focus:border-blue-500"
                 />
               </div>
               <button
@@ -2660,10 +2681,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
                 <tr>
-                  <th className="p-3.5">Timestamp</th>
+                  <th className="p-3.5">{auditViewMode === '10MIN' ? '10-Minute Interval' : 'Timestamp'}</th>
                   <th className="p-3.5">Actor</th>
-                  <th className="p-3.5">Action</th>
-                  <th className="p-3.5">Entity / Status</th>
+                  <th className="p-3.5">{auditViewMode === '10MIN' ? 'Actions Summary' : 'Action'}</th>
+                  <th className="p-3.5">{auditViewMode === '10MIN' ? 'Events' : 'Entity / Status'}</th>
                   <th className="p-3.5">Details</th>
                 </tr>
               </thead>
@@ -2687,6 +2708,49 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                         </td>
                       </tr>
                     );
+                  }
+                  if (auditViewMode === '10MIN') {
+                    const buckets = new Map<number, any[]>();
+                    filtered.forEach((log) => {
+                      const ms = log.timestamp ? new Date(log.timestamp).getTime() : 0;
+                      const bucketStart = Math.floor(ms / 600000) * 600000;
+                      if (!buckets.has(bucketStart)) buckets.set(bucketStart, []);
+                      buckets.get(bucketStart)!.push(log);
+                    });
+                    const sortedBuckets = Array.from(buckets.entries()).sort((a, b) => b[0] - a[0]);
+                    return sortedBuckets.map(([bucketStart, items]) => {
+                      const startStr = new Date(bucketStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                      const endStr = new Date(bucketStart + 600000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                      const dateStr = new Date(bucketStart).toLocaleDateString();
+                      const actors = Array.from(new Set(items.map((x) => x.performedBy).filter(Boolean))).join(', ');
+                      const actionCounts: Record<string, number> = {};
+                      items.forEach((x) => {
+                        actionCounts[x.action] = (actionCounts[x.action] || 0) + 1;
+                      });
+                      return (
+                        <tr key={bucketStart} className="hover:bg-slate-50/70 transition">
+                          <td className="p-3.5 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                            <div className="font-bold text-slate-800">{startStr} – {endStr}</div>
+                            <div className="text-[10px] text-slate-400">{dateStr}</div>
+                          </td>
+                          <td className="p-3.5 font-semibold text-slate-900">{actors || '-'}</td>
+                          <td className="p-3.5">
+                            <div className="flex flex-wrap gap-1">
+                              {Object.entries(actionCounts).map(([act, cnt]) => (
+                                <span
+                                  key={act}
+                                  className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 font-mono text-[10px] font-bold"
+                                >
+                                  {act} ({cnt})
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="p-3.5 font-mono font-bold text-slate-700">{items.length}</td>
+                          <td className="p-3.5 text-slate-600">{items[0]?.details || '-'}</td>
+                        </tr>
+                      );
+                    });
                   }
                   return filtered.slice(0, 200).map((log) => (
                     <tr key={log.id} className="hover:bg-slate-50/70 transition">
