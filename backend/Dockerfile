@@ -24,6 +24,9 @@ RUN mvn clean package -DskipTests -B
 FROM amazoncorretto:21-alpine
 WORKDIR /app
 
+# Install Python 3, Node.js, C and C++ compilers for real sandboxed coding assessment execution
+RUN apk add --no-cache python3 nodejs gcc g++ musl-dev
+
 # Add unprivileged system user
 RUN addgroup -S aisamrat && adduser -S aisamrat -G aisamrat
 

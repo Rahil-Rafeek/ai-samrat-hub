@@ -39,6 +39,7 @@ public class AdminController {
     private final com.aisamrat.examhub.service.IntelligenceService intelligenceService;
     private final com.aisamrat.examhub.service.QuestionPaperPdfService questionPaperPdfService;
     private final ExaminationRepository examinationRepository;
+    private final com.aisamrat.examhub.service.CodeExecutionService codeExecutionService;
 
     public AdminController(
             ReportingService reportingService,
@@ -53,7 +54,8 @@ public class AdminController {
             com.aisamrat.examhub.service.EmployeeOnboardingService onboardingService,
             com.aisamrat.examhub.service.IntelligenceService intelligenceService,
             com.aisamrat.examhub.service.QuestionPaperPdfService questionPaperPdfService,
-            ExaminationRepository examinationRepository) {
+            ExaminationRepository examinationRepository,
+            com.aisamrat.examhub.service.CodeExecutionService codeExecutionService) {
         this.reportingService = reportingService;
         this.backupService = backupService;
         this.attemptRepository = attemptRepository;
@@ -67,6 +69,7 @@ public class AdminController {
         this.intelligenceService = intelligenceService;
         this.questionPaperPdfService = questionPaperPdfService;
         this.examinationRepository = examinationRepository;
+        this.codeExecutionService = codeExecutionService;
     }
 
     @GetMapping("/dashboard/stats")
@@ -286,6 +289,37 @@ public class AdminController {
     public ResponseEntity<Map<String, String>> deleteQuestion(@PathVariable Long id) {
         questionRepository.deleteById(id);
         return ResponseEntity.ok(Map.of("message", "Question archived/deleted successfully."));
+    }
+
+    // Admin Custom Coding Problems & Test Cases
+    @GetMapping("/coding-problems")
+    public ResponseEntity<List<Map<String, Object>>> getAdminCodingProblems() {
+        return ResponseEntity.ok(codeExecutionService.getAllCustomProblemsAdmin());
+    }
+
+    @PostMapping("/coding-problems")
+    public ResponseEntity<?> createAdminCodingProblem(@RequestBody Map<String, Object> payload) {
+        try {
+            return ResponseEntity.ok(codeExecutionService.createCustomProblem(payload));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", "Failed to create coding question: " + e.getMessage()));
+        }
+    }
+
+    @PostMapping("/coding-problems/{id}/assign")
+    public ResponseEntity<?> assignAdminCodingProblem(
+            @PathVariable Long id,
+            @RequestBody Map<String, String> payload) {
+        String assignedEmployeeIds = payload != null ? payload.getOrDefault("assignedEmployeeIds", "ALL") : "ALL";
+        return ResponseEntity.ok(codeExecutionService.updateCustomProblemAssignment(id, assignedEmployeeIds));
+    }
+
+    @DeleteMapping("/coding-problems/{id}")
+    public ResponseEntity<Map<String, Object>> deleteAdminCodingProblem(@PathVariable Long id) {
+        codeExecutionService.deleteCustomProblem(id);
+        return ResponseEntity.ok(Map.of("success", true, "message", "Coding problem deleted successfully."));
     }
 
     // Backups

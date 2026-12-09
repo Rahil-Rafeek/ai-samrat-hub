@@ -4,6 +4,7 @@ import com.aisamrat.examhub.dto.CodeExecutionRequest;
 import com.aisamrat.examhub.dto.CodeExecutionResponse;
 import com.aisamrat.examhub.service.CodeExecutionService;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -20,8 +21,11 @@ public class CodeExecutionController {
     }
 
     @GetMapping("/problems")
-    public ResponseEntity<List<CodeExecutionService.CodingProblem>> getCodingProblems() {
-        return ResponseEntity.ok(codeExecutionService.getAllProblems());
+    public ResponseEntity<List<CodeExecutionService.CodingProblem>> getCodingProblems(Authentication authentication) {
+        String username = authentication != null ? authentication.getName() : null;
+        boolean isAdmin = authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> a.getAuthority().contains("SUPER_ADMIN") || a.getAuthority().contains("EVALUATOR"));
+        return ResponseEntity.ok(codeExecutionService.getProblemsForUser(username, isAdmin));
     }
 
     @GetMapping("/problems/{id}")
@@ -34,9 +38,18 @@ public class CodeExecutionController {
     }
 
     @PostMapping("/execute")
-    public ResponseEntity<CodeExecutionResponse> executeCode(@RequestBody CodeExecutionRequest request) {
-        CodeExecutionResponse response = codeExecutionService.executeCode(request);
-        return ResponseEntity.ok(response);
+    public ResponseEntity<CodeExecutionResponse> executeCode(
+            @RequestBody CodeExecutionRequest request,
+            Authentication authentication) {
+        String username = authentication != null ? authentication.getName() : "guest";
+        return ResponseEntity.ok(codeExecutionService.executeCode(request, username));
+    }
+
+    @GetMapping("/submissions")
+    public ResponseEntity<List<CodeExecutionService.CodingSubmissionRecord>> getSubmissions(
+            @RequestParam(required = false) String problemId,
+            Authentication authentication) {
+        String username = authentication != null ? authentication.getName() : "guest";
+        return ResponseEntity.ok(codeExecutionService.getSubmissions(username, problemId));
     }
 }
-
