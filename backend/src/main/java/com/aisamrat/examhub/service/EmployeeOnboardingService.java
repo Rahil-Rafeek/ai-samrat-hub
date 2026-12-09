@@ -3,12 +3,17 @@ package com.aisamrat.examhub.service;
 import com.aisamrat.examhub.dto.*;
 import com.aisamrat.examhub.entity.AuditLog;
 import com.aisamrat.examhub.entity.Employee;
+import com.aisamrat.examhub.entity.ExaminationAttempt;
 import com.aisamrat.examhub.entity.User;
 import com.aisamrat.examhub.enums.AccountStatus;
 import com.aisamrat.examhub.enums.ExamEligibility;
 import com.aisamrat.examhub.enums.Role;
 import com.aisamrat.examhub.repository.AuditLogRepository;
+import com.aisamrat.examhub.repository.CertificateRepository;
 import com.aisamrat.examhub.repository.EmployeeRepository;
+import com.aisamrat.examhub.repository.ExaminationAttemptRepository;
+import com.aisamrat.examhub.repository.IntegrityEventRepository;
+import com.aisamrat.examhub.repository.SubmissionRepository;
 import com.aisamrat.examhub.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,6 +22,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -25,12 +31,18 @@ import java.util.*;
 public class EmployeeOnboardingService {
 
     private static final Logger log = LoggerFactory.getLogger(EmployeeOnboardingService.class);
+    private static final String PWD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
 
     private final UserRepository userRepository;
     private final EmployeeRepository employeeRepository;
     private final AuditLogRepository auditLogRepository;
+    private final ExaminationAttemptRepository attemptRepository;
+    private final SubmissionRepository submissionRepository;
+    private final CertificateRepository certificateRepository;
+    private final IntegrityEventRepository integrityEventRepository;
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
+    private final SecureRandom secureRandom = new SecureRandom();
 
     @Value("${examhub.app.base-url:http://localhost}")
     private String clientBaseUrl;
@@ -39,11 +51,19 @@ public class EmployeeOnboardingService {
             UserRepository userRepository,
             EmployeeRepository employeeRepository,
             AuditLogRepository auditLogRepository,
+            ExaminationAttemptRepository attemptRepository,
+            SubmissionRepository submissionRepository,
+            CertificateRepository certificateRepository,
+            IntegrityEventRepository integrityEventRepository,
             PasswordEncoder passwordEncoder,
             EmailService emailService) {
         this.userRepository = userRepository;
         this.employeeRepository = employeeRepository;
         this.auditLogRepository = auditLogRepository;
+        this.attemptRepository = attemptRepository;
+        this.submissionRepository = submissionRepository;
+        this.certificateRepository = certificateRepository;
+        this.integrityEventRepository = integrityEventRepository;
         this.passwordEncoder = passwordEncoder;
         this.emailService = emailService;
     }
@@ -312,20 +332,167 @@ public class EmployeeOnboardingService {
 
     @Transactional
     public EmployeeDetailDto assignExaminations(Long employeeId, String examIds, String adminUsername) {
+        return assignOrReassignExaminations(employeeId, examIds, false, false, adminUsername);
+    }
+
+    /**
+     * Assigns or reassigns examinations for a candidate.
+     * When resetAttempts is true, clears previous/missed/expired/terminated attempts (and any linked submissions/certificates)
+     * for the assigned exam(s) so the candidate can take the exam fresh, and unlocks 1-time login if unlockLogin is true.
+     */
+    @Transactional
+    public EmployeeDetailDto assignOrReassignExaminations(
+            Long employeeId,
+            String examIds,
+            boolean resetAttempts,
+            boolean unlockLogin,
+            String adminUsername) {
         Employee employee = employeeRepository.findById(employeeId)
                 .orElseThrow(() -> new IllegalArgumentException("Employee not found: " + employeeId));
-        employee.setAssignedExamIds(examIds != null ? examIds : "ALL");
+
+        String normalizedExamIds = (examIds != null && !examIds.isBlank()) ? examIds.trim() : "ALL";
+        employee.setAssignedExamIds(normalizedExamIds);
+
+        int clearedAttempts = 0;
+        if (resetAttempts && !"NONE".equalsIgnoreCase(normalizedExamIds)) {
+            boolean resetAll = "ALL".equalsIgnoreCase(normalizedExamIds);
+            Set<Long> targetExamIds = new HashSet<>();
+            if (!resetAll) {
+                for (String token : normalizedExamIds.split(",")) {
+                    try {
+                        targetExamIds.add(Long.parseLong(token.trim()));
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+
+            List<ExaminationAttempt> attempts = attemptRepository.findByEmployeeIdOrderByCreatedAtDesc(employee.getId());
+            for (ExaminationAttempt attempt : attempts) {
+                Long attemptExamId = attempt.getExamination() != null ? attempt.getExamination().getId() : null;
+                boolean matches = resetAll || (attemptExamId != null && targetExamIds.contains(attemptExamId));
+                if (!matches) continue;
+
+                Long attemptId = attempt.getId();
+                submissionRepository.findByAttemptId(attemptId).ifPresent(sub -> {
+                    certificateRepository.findBySubmissionId(sub.getId()).ifPresent(certificateRepository::delete);
+                    certificateRepository.findByAttemptId(attemptId).ifPresent(certificateRepository::delete);
+                    certificateRepository.flush();
+                    submissionRepository.delete(sub);
+                    submissionRepository.flush();
+                });
+                certificateRepository.findByAttemptId(attemptId).ifPresent(cert -> {
+                    certificateRepository.delete(cert);
+                    certificateRepository.flush();
+                });
+
+                integrityEventRepository.deleteByAttemptId(attemptId);
+                attemptRepository.deleteById(attemptId);
+                clearedAttempts++;
+            }
+            employee.setAccountStatus(AccountStatus.ACTIVE);
+            employee.setExamEligibility(ExamEligibility.ELIGIBLE);
+        }
+
+        if (unlockLogin || resetAttempts) {
+            User user = employee.getUser();
+            if (user != null) {
+                user.setHasLoggedIn(false);
+                user.setLastLoginAt(null);
+                user.setEnabled(true);
+                userRepository.save(user);
+            }
+        }
+
         employee = employeeRepository.save(employee);
 
         auditLogRepository.save(new AuditLog(
                 adminUsername,
-                "EXAM_ASSIGNMENT",
+                resetAttempts ? "EXAM_REASSIGNMENT" : "EXAM_ASSIGNMENT",
                 "UPDATED",
-                "Updated examination assignments for " + employee.getEmployeeCode() + ": "
-                        + employee.getAssignedExamIds(),
+                (resetAttempts ? "Reassigned exams (cleared " + clearedAttempts + " prior attempt(s), loginUnlocked=" + (unlockLogin || resetAttempts) + ")"
+                        : "Updated examination assignments")
+                        + " for " + employee.getEmployeeCode() + ": " + employee.getAssignedExamIds(),
                 null));
 
         return toDto(employee);
+    }
+
+    /**
+     * Resets a candidate's login credentials (unlocking 1-time login and/or issuing a new password).
+     */
+    @Transactional
+    public Map<String, Object> resetCredentials(
+            Long employeeId,
+            String requestedPassword,
+            boolean generatePassword,
+            boolean unlockLogin,
+            String adminUsername) {
+        Employee employee = employeeRepository.findById(employeeId)
+                .orElseThrow(() -> new IllegalArgumentException("Employee not found: " + employeeId));
+        User user = employee.getUser();
+        if (user == null) {
+            throw new IllegalStateException("No login account found for employee: " + employee.getEmployeeCode());
+        }
+
+        String finalPlainPassword = null;
+        boolean passwordChanged = false;
+        if (requestedPassword != null && !requestedPassword.isBlank()) {
+            String trimmed = requestedPassword.trim();
+            if (trimmed.length() < 6) {
+                throw new IllegalArgumentException("New password must be at least 6 characters.");
+            }
+            finalPlainPassword = trimmed;
+            user.setPassword(passwordEncoder.encode(finalPlainPassword));
+            passwordChanged = true;
+        } else if (generatePassword) {
+            finalPlainPassword = generateRandomPassword();
+            user.setPassword(passwordEncoder.encode(finalPlainPassword));
+            passwordChanged = true;
+        }
+
+        if (unlockLogin || passwordChanged) {
+            user.setHasLoggedIn(false);
+            user.setLastLoginAt(null);
+            user.setEnabled(true);
+            employee.setAccountStatus(AccountStatus.ACTIVE);
+            employee.setExamEligibility(ExamEligibility.ELIGIBLE);
+            employee.setActivationToken(null);
+            employee.setActivationTokenExpiry(null);
+            employeeRepository.save(employee);
+        }
+        userRepository.save(user);
+
+        auditLogRepository.save(new AuditLog(
+                adminUsername,
+                "CREDENTIALS_RESET",
+                "UPDATED",
+                "Reset credentials for " + employee.getEmployeeCode()
+                        + " (passwordChanged=" + passwordChanged + ", loginUnlocked=" + (unlockLogin || passwordChanged) + ")",
+                null));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", true);
+        result.put("employeeId", employee.getId());
+        result.put("employeeCode", employee.getEmployeeCode());
+        result.put("fullName", user.getFullName());
+        result.put("email", user.getEmail());
+        result.put("username", user.getUsername());
+        result.put("passwordChanged", passwordChanged);
+        result.put("loginUnlocked", unlockLogin || passwordChanged);
+        if (passwordChanged) {
+            result.put("newPassword", finalPlainPassword);
+        }
+        result.put("message", passwordChanged
+                ? "Password updated and 1-time login unlocked for " + user.getEmail()
+                : "1-time login unlocked for " + user.getEmail());
+        return result;
+    }
+
+    private String generateRandomPassword() {
+        StringBuilder sb = new StringBuilder("Samrat@");
+        for (int i = 0; i < 6; i++) {
+            sb.append(PWD_ALPHABET.charAt(secureRandom.nextInt(PWD_ALPHABET.length())));
+        }
+        return sb.toString();
     }
 
     public synchronized String generateNextEmployeeId() {

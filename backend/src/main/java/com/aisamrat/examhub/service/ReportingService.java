@@ -172,13 +172,7 @@ public class ReportingService {
                 row.createCell(13).setCellValue(s.getAttempt().getSubmittedAt() != null ? dtf.format(s.getAttempt().getSubmittedAt()) : "-");
             }
 
-            for (int i = 0; i < headers.length; i++) {
-                try {
-                    sheet.autoSizeColumn(i);
-                } catch (Throwable ignored) {
-                    sheet.setColumnWidth(i, 22 * 256);
-                }
-            }
+            safeAutoSizeColumns(sheet, headers.length, 22);
 
             // Sheet 2: Summary Metrics
             Sheet summarySheet = workbook.createSheet("Executive Metrics");
@@ -208,8 +202,7 @@ public class ReportingService {
             summarySheet.createRow(6).createCell(0).setCellValue("Total Valid Certificates Issued");
             summarySheet.getRow(6).createCell(1).setCellValue(stats.certificatesIssued());
 
-            summarySheet.autoSizeColumn(0);
-            summarySheet.autoSizeColumn(1);
+            safeAutoSizeColumns(summarySheet, 2, 28);
 
             workbook.write(baos);
             return baos.toByteArray();
@@ -756,16 +749,23 @@ public class ReportingService {
                 createCell(row, 9, emp.getJoiningDate() != null ? emp.getJoiningDate() : "-", cellStyle);
             }
 
-            for (int i = 0; i < headers.length; i++) {
-                try {
-                    sheet.autoSizeColumn(i);
-                } catch (Throwable ignored) {
-                    sheet.setColumnWidth(i, 22 * 256);
-                }
-            }
+            safeAutoSizeColumns(sheet, headers.length, 22);
 
             workbook.write(baos);
             return baos.toByteArray();
+        }
+    }
+
+    private void safeAutoSizeColumns(Sheet sheet, int columnCount, int fallbackWidthChars) {
+        for (int i = 0; i < columnCount; i++) {
+            try {
+                sheet.autoSizeColumn(i);
+                if (sheet.getColumnWidth(i) > 15000) {
+                    sheet.setColumnWidth(i, 15000);
+                }
+            } catch (Throwable ignored) {
+                sheet.setColumnWidth(i, fallbackWidthChars * 256);
+            }
         }
     }
 
@@ -830,12 +830,7 @@ public class ReportingService {
                 createCell(row, 12, q.getExplanation() != null ? q.getExplanation() : "-", cellStyle);
             }
 
-            for (int i = 0; i < headers.length; i++) {
-                sheet.autoSizeColumn(i);
-                if (sheet.getColumnWidth(i) > 15000) {
-                    sheet.setColumnWidth(i, 15000);
-                }
-            }
+            safeAutoSizeColumns(sheet, headers.length, 26);
 
             workbook.write(baos);
             return baos.toByteArray();
@@ -897,16 +892,23 @@ public class ReportingService {
                 createCell(row, 11, c.getVerificationUrl() != null ? c.getVerificationUrl() : "/verify/" + c.getCertificateCode(), cellStyle);
             }
 
-            for (int i = 0; i < headers.length; i++) {
-                try {
-                    sheet.autoSizeColumn(i);
-                } catch (Throwable ignored) {
-                    sheet.setColumnWidth(i, 22 * 256);
-                }
-            }
+            safeAutoSizeColumns(sheet, headers.length, 22);
 
             workbook.write(baos);
             return baos.toByteArray();
+        }
+    }
+
+    private void safeAutoSizeColumns(Sheet sheet, int columnCount, int fallbackWidthChars) {
+        for (int i = 0; i < columnCount; i++) {
+            try {
+                sheet.autoSizeColumn(i);
+                if (sheet.getColumnWidth(i) > 15000) {
+                    sheet.setColumnWidth(i, 15000);
+                }
+            } catch (Throwable ignored) {
+                sheet.setColumnWidth(i, fallbackWidthChars * 256);
+            }
         }
     }
 
@@ -963,16 +965,23 @@ public class ReportingService {
                 createCell(row, 9, e.isActive() ? "ACTIVE" : "INACTIVE", cellStyle);
             }
 
-            for (int i = 0; i < headers.length; i++) {
-                try {
-                    sheet.autoSizeColumn(i);
-                } catch (Throwable ignored) {
-                    sheet.setColumnWidth(i, 22 * 256);
-                }
-            }
+            safeAutoSizeColumns(sheet, headers.length, 22);
 
             workbook.write(baos);
             return baos.toByteArray();
+        }
+    }
+
+    private void safeAutoSizeColumns(Sheet sheet, int columnCount, int fallbackWidthChars) {
+        for (int i = 0; i < columnCount; i++) {
+            try {
+                sheet.autoSizeColumn(i);
+                if (sheet.getColumnWidth(i) > 15000) {
+                    sheet.setColumnWidth(i, 15000);
+                }
+            } catch (Throwable ignored) {
+                sheet.setColumnWidth(i, fallbackWidthChars * 256);
+            }
         }
     }
 

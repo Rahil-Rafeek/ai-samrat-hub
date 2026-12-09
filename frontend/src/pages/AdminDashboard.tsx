@@ -14,6 +14,7 @@ import { RosterImportModal } from '../components/admin/RosterImportModal';
 import { AddEmployeeModal } from '../components/admin/AddEmployeeModal';
 import { PseudocodeTestModal } from '../components/admin/PseudocodeTestModal';
 import { AssignExamsModal } from '../components/admin/AssignExamsModal';
+import { ResetCredentialsModal } from '../components/admin/ResetCredentialsModal';
 import {
   BarChart,
   Bar,
@@ -94,10 +95,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const [showAddEmployeeModal, setShowAddEmployeeModal] = useState<boolean>(false);
   const [showPseudocodeModal, setShowPseudocodeModal] = useState<boolean>(false);
   const [assigningEmployee, setAssigningEmployee] = useState<EmployeeDetailDto | null>(null);
+  const [resettingEmployee, setResettingEmployee] = useState<EmployeeDetailDto | null>(null);
 
   // Submissions review & pseudocode evaluation modal
   const [selectedSubmission, setSelectedSubmission] = useState<SubmissionDetail | null>(null);
   const [submissionFilter, setSubmissionFilter] = useState<'ALL' | 'PENDING_REVIEW' | 'APPROVED'>('ALL');
+  const [submissionSearch, setSubmissionSearch] = useState<string>('');
+  const [submissionResultFilter, setSubmissionResultFilter] = useState<'ALL' | 'PASSED' | 'FAILED'>('ALL');
+  const [submissionTypeFilter, setSubmissionTypeFilter] = useState<'ALL' | 'MCQ' | 'PSEUDOCODE'>('ALL');
+  const [submissionSubjectFilter, setSubmissionSubjectFilter] = useState<string>('ALL');
+  const [submissionDeptFilter, setSubmissionDeptFilter] = useState<string>('ALL');
+  const [submissionSetFilter, setSubmissionSetFilter] = useState<string>('ALL');
+  const [submissionSortBy, setSubmissionSortBy] = useState<
+    'NEWEST' | 'SCORE_DESC' | 'SCORE_ASC' | 'INTEGRITY_ASC' | 'NAME_ASC'
+  >('NEWEST');
+  const [showCriteriaBar, setShowCriteriaBar] = useState<boolean>(false);
+  const [criteriaMetric, setCriteriaMetric] = useState<'PERCENTAGE' | 'SCORE'>('PERCENTAGE');
+  const [criteriaOp, setCriteriaOp] = useState<'>=' | '>' | '<=' | '<'>('>=');
+  const [criteriaValue, setCriteriaValue] = useState<string>('');
   const [deletingSubmissionId, setDeletingSubmissionId] = useState<number | null>(null);
   const [selectedSubmissionIds, setSelectedSubmissionIds] = useState<number[]>([]);
   const [bulkDeletingSubmissions, setBulkDeletingSubmissions] = useState<boolean>(false);
@@ -144,16 +159,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const fetchAllData = async () => {
     try {
       setRefreshing(true);
-      const [statsRes, partRes, subRes, bkRes] = await Promise.all([
+      const [statsRes, partRes, subRes, bkRes, empRes, examRes] = await Promise.all([
         apiRequest<AdminStats>('/admin/dashboard/stats'),
         apiRequest<LiveParticipant[]>('/admin/proctoring/participants').catch(() => []),
         apiRequest<SubmissionDetail[]>('/evaluator/submissions').catch(() => []),
         apiRequest<BackupRecord[]>('/admin/backups').catch(() => []),
+        apiRequest<EmployeeDetailDto[]>('/admin/employees/details').catch(() => []),
+        apiRequest<Examination[]>('/admin/examinations').catch(() => []),
       ]);
       setStats(statsRes);
       setParticipants(partRes);
       setSubmissions(subRes);
       setBackups(bkRes);
+      setEmployees(empRes);
+      setExaminations(examRes);
     } catch (err) {
       console.error('Failed to fetch admin data:', err);
     } finally {
@@ -284,22 +303,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       refreshEmployees();
     } catch (err: any) {
       alert(`Failed to update status: ${err.message}`);
-    }
-  };
-
-  const handleResetEmployeeLogin = async (empId: number, label: string) => {
-    if (!window.confirm(`Reset one-time login lock for "${label}" so they can sign in again once?`)) return;
-    try {
-      const res: any = await apiRequest(`/admin/employees/${empId}/reset-login`, { method: 'POST' });
-      setRosterNotice({
-        type: 'success',
-        text: res.message || `One-time login reset for ${label}.`,
-      });
-    } catch (err: any) {
-      setRosterNotice({
-        type: 'error',
-        text: `Failed to reset login: ${err.message}`,
-      });
     }
   };
 
@@ -637,7 +640,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
           </span>
           <h1 className="text-2xl font-bold text-slate-900 mt-2">AI SAMRAT Command Center</h1>
           <p className="text-xs text-slate-500">
-            Enterprise Roster • Intelligence Centre • Live Proctoring (5 Warnings) • Question Bank (600 MCQs)
+            Enterprise Roster • Intelligence Centre • Live Proctoring (5 Warnings) • Question Bank
           </p>
         </div>
 
@@ -666,9 +669,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 text-xs font-semibold">
         {[
           { id: 'overview', label: 'Command Center', icon: LayoutDashboard },
-          { id: 'students', label: `Student Management (${students.length || 43})`, icon: Users },
-          { id: 'examinations', label: `Exam Management (${examinations.length || 12})`, icon: Layers },
-          { id: 'questions', label: 'Question Bank (600 MCQs)', icon: BookOpen },
+          { id: 'students', label: `Student Management (${students.length})`, icon: Users },
+          { id: 'examinations', label: `Exam Management (${examinations.length})`, icon: Layers },
+          { id: 'questions', label: 'Question Bank', icon: BookOpen },
           { id: 'proctoring', label: `Live Proctoring (${participants.length})`, icon: Video, activeBadge: participants.length > 0 },
           {
             id: 'submissions',
@@ -839,7 +842,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {filteredEmployees.map((e) => (
+                {filteredEmployees.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="p-8 text-center text-slate-400">
+                      No students or employees found. Use "+ Add Employee" or "Import Roster" to add candidates.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredEmployees.map((e) => (
                   <tr key={e.id} className="hover:bg-slate-50/80 transition">
                     <td className="p-4 font-semibold text-slate-900">{e.fullName}</td>
                     <td className="p-4 text-slate-600">{e.email}</td>
@@ -881,19 +891,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                       )}
 
                       <button
-                        onClick={() => handleResetEmployeeLogin(e.id, e.email || e.fullName)}
+                        onClick={() => setResettingEmployee(e)}
                         className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 transition"
-                        title="Allow this candidate to sign in one more time"
+                        title="Reset password or unlock 1-time login credentials"
                       >
-                        Reset Login
+                        Reset Credentials
                       </button>
 
                       <button
                         onClick={() => setAssigningEmployee(e)}
                         className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition"
-                        title="Assign Examination Modules & Pseudocode Tests"
+                        title="Assign or Reassign Examinations (clear missed attempts & unlock retake)"
                       >
-                        Assign Exams
+                        Assign / Reassign
                       </button>
 
                       <button
@@ -908,7 +918,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                       </button>
                     </td>
                   </tr>
-                ))}
+                )))}
               </tbody>
             </table>
           </div>
@@ -1430,15 +1440,280 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
                 {f.label}
               </button>
             ))}
+
+            <button
+              type="button"
+              onClick={() => setShowCriteriaBar((prev) => !prev)}
+              className={`px-3 py-1.5 rounded-xl font-bold transition border flex items-center space-x-1.5 ${
+                criteriaValue.trim() !== ''
+                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                  : showCriteriaBar
+                  ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
+                  : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+              }`}
+            >
+              <span>
+                {criteriaValue.trim() !== ''
+                  ? `Criteria: ${criteriaOp} ${criteriaValue}${criteriaMetric === 'PERCENTAGE' ? '%' : ' Marks'}`
+                  : 'Filter by Criteria (60%>, 75%>)'}
+              </span>
+            </button>
+          </div>
+
+          {showCriteriaBar && (
+            <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5 text-xs space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-indigo-950">
+                  Filter Submissions by Score / Percentage Criteria
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { label: '60% >', op: '>=' as const, val: '60', metric: 'PERCENTAGE' as const },
+                    { label: '75% >', op: '>=' as const, val: '75', metric: 'PERCENTAGE' as const },
+                    { label: '80% >', op: '>=' as const, val: '80', metric: 'PERCENTAGE' as const },
+                    { label: '90% >', op: '>=' as const, val: '90', metric: 'PERCENTAGE' as const },
+                    { label: '< 60%', op: '<' as const, val: '60', metric: 'PERCENTAGE' as const },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setCriteriaMetric(preset.metric);
+                        setCriteriaOp(preset.op);
+                        setCriteriaValue(preset.val);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg font-bold border transition ${
+                        criteriaMetric === preset.metric &&
+                        criteriaOp === preset.op &&
+                        criteriaValue === preset.val
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={criteriaMetric}
+                  onChange={(e) => setCriteriaMetric(e.target.value as any)}
+                  aria-label="Criteria metric"
+                  className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-white text-slate-800 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="PERCENTAGE">Percentage (%)</option>
+                  <option value="SCORE">Final Score (Marks)</option>
+                </select>
+
+                <select
+                  value={criteriaOp}
+                  onChange={(e) => setCriteriaOp(e.target.value as any)}
+                  aria-label="Criteria operator"
+                  className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-white text-slate-800 font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value=">=">&gt;= (At least)</option>
+                  <option value=">">&gt; (Greater than)</option>
+                  <option value="<=">&lt;= (At most)</option>
+                  <option value="<">&lt; (Less than)</option>
+                </select>
+
+                <input
+                  type="number"
+                  step="any"
+                  value={criteriaValue}
+                  onChange={(e) => setCriteriaValue(e.target.value)}
+                  placeholder={criteriaMetric === 'PERCENTAGE' ? 'Enter % e.g. 60, 75' : 'Enter marks e.g. 30'}
+                  className="w-44 px-3 py-1.5 rounded-xl border border-indigo-200 bg-white text-slate-900 font-semibold placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+
+                {criteriaValue.trim() !== '' && (
+                  <button
+                    type="button"
+                    onClick={() => setCriteriaValue('')}
+                    className="px-3 py-1.5 rounded-xl font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition"
+                  >
+                    Clear Criteria
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Admin Choice Filters & Sorting */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-xs space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
+              <div className="sm:col-span-2 xl:col-span-2 relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={submissionSearch}
+                  onChange={(e) => setSubmissionSearch(e.target.value)}
+                  placeholder="Search candidate, USN/ID, #submission, subject..."
+                  className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+
+              <select
+                value={submissionResultFilter}
+                onChange={(e) => setSubmissionResultFilter(e.target.value as any)}
+                aria-label="Filter by result"
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="ALL">Result: All</option>
+                <option value="PASSED">Passed Only</option>
+                <option value="FAILED">Failed Only</option>
+              </select>
+
+              <select
+                value={submissionTypeFilter}
+                onChange={(e) => setSubmissionTypeFilter(e.target.value as any)}
+                aria-label="Filter by exam type"
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="ALL">Type: All</option>
+                <option value="MCQ">MCQ Only</option>
+                <option value="PSEUDOCODE">Pseudocode Only</option>
+              </select>
+
+              <select
+                value={submissionSubjectFilter}
+                onChange={(e) => setSubmissionSubjectFilter(e.target.value)}
+                aria-label="Filter by subject"
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="ALL">Subject: All</option>
+                {Array.from(new Set(submissions.map((s) => s.subject).filter(Boolean))).map((subj) => (
+                  <option key={subj} value={subj}>
+                    {subj}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={submissionDeptFilter}
+                onChange={(e) => setSubmissionDeptFilter(e.target.value)}
+                aria-label="Filter by branch or department"
+                className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="ALL">Branch: All</option>
+                {Array.from(new Set(submissions.map((s) => s.department).filter(Boolean))).map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center space-x-2">
+                <select
+                  value={submissionSetFilter}
+                  onChange={(e) => setSubmissionSetFilter(e.target.value)}
+                  aria-label="Filter by question set"
+                  className="w-1/2 px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="ALL">Set: All</option>
+                  {['A', 'B', 'C', 'D'].map((st) => (
+                    <option key={st} value={st}>
+                      Set {st}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={submissionSortBy}
+                  onChange={(e) => setSubmissionSortBy(e.target.value as any)}
+                  aria-label="Sort submissions"
+                  className="w-1/2 px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                >
+                  <option value="NEWEST">Sort: Newest</option>
+                  <option value="SCORE_DESC">Score: High → Low</option>
+                  <option value="SCORE_ASC">Score: Low → High</option>
+                  <option value="INTEGRITY_ASC">Integrity: Low → High</option>
+                  <option value="NAME_ASC">Name: A → Z</option>
+                </select>
+              </div>
+            </div>
+
+            {(submissionFilter !== 'ALL' ||
+              submissionSearch.trim() !== '' ||
+              submissionResultFilter !== 'ALL' ||
+              submissionTypeFilter !== 'ALL' ||
+              submissionSubjectFilter !== 'ALL' ||
+              submissionDeptFilter !== 'ALL' ||
+              submissionSetFilter !== 'ALL' ||
+              submissionSortBy !== 'NEWEST' ||
+              criteriaValue.trim() !== '') && (
+              <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px] text-slate-500">
+                <span>Custom admin filters active</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmissionFilter('ALL');
+                    setSubmissionSearch('');
+                    setSubmissionResultFilter('ALL');
+                    setSubmissionTypeFilter('ALL');
+                    setSubmissionSubjectFilter('ALL');
+                    setSubmissionDeptFilter('ALL');
+                    setSubmissionSetFilter('ALL');
+                    setSubmissionSortBy('NEWEST');
+                    setCriteriaValue('');
+                  }}
+                  className="font-bold text-blue-600 hover:text-blue-800 hover:underline"
+                >
+                  Reset All Filters
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
             {(() => {
-              const filteredSubmissions = submissions.filter((sub) => {
-                if (submissionFilter === 'PENDING_REVIEW') return sub.evaluationStatus === 'PENDING_REVIEW';
-                if (submissionFilter === 'APPROVED') return sub.evaluationStatus !== 'PENDING_REVIEW';
-                return true;
-              });
+              const q = submissionSearch.trim().toLowerCase();
+              const filteredSubmissions = submissions
+                .filter((sub) => {
+                  if (submissionFilter === 'PENDING_REVIEW' && sub.evaluationStatus !== 'PENDING_REVIEW') return false;
+                  if (submissionFilter === 'APPROVED' && sub.evaluationStatus === 'PENDING_REVIEW') return false;
+                  if (submissionResultFilter === 'PASSED' && (sub.evaluationStatus === 'PENDING_REVIEW' || !sub.isPassed)) {
+                    return false;
+                  }
+                  if (submissionResultFilter === 'FAILED' && (sub.evaluationStatus === 'PENDING_REVIEW' || sub.isPassed)) {
+                    return false;
+                  }
+                  const sType = (sub.examType || 'MCQ').toUpperCase();
+                  if (submissionTypeFilter !== 'ALL' && sType !== submissionTypeFilter) return false;
+                  if (submissionSubjectFilter !== 'ALL' && sub.subject !== submissionSubjectFilter) return false;
+                  if (submissionDeptFilter !== 'ALL' && sub.department !== submissionDeptFilter) return false;
+                  if (submissionSetFilter !== 'ALL' && (sub.setName || '').toUpperCase() !== submissionSetFilter) {
+                    return false;
+                  }
+                  if (criteriaValue.trim() !== '') {
+                    const threshold = Number(criteriaValue);
+                    if (!Number.isNaN(threshold)) {
+                      if (sub.evaluationStatus === 'PENDING_REVIEW') return false;
+                      const metricVal = criteriaMetric === 'PERCENTAGE' ? (sub.percentage ?? 0) : (sub.finalScore ?? 0);
+                      if (criteriaOp === '>=' && !(metricVal >= threshold)) return false;
+                      if (criteriaOp === '>' && !(metricVal > threshold)) return false;
+                      if (criteriaOp === '<=' && !(metricVal <= threshold)) return false;
+                      if (criteriaOp === '<' && !(metricVal < threshold)) return false;
+                    }
+                  }
+                  if (q) {
+                    const matchName = (sub.employeeName || '').toLowerCase().includes(q);
+                    const matchCode = (sub.employeeCode || '').toLowerCase().includes(q);
+                    const matchDept = (sub.department || '').toLowerCase().includes(q);
+                    const matchSubj = (sub.subject || '').toLowerCase().includes(q);
+                    const matchId = `#${sub.submissionId}`.includes(q) || String(sub.submissionId) === q;
+                    if (!matchName && !matchCode && !matchDept && !matchSubj && !matchId) return false;
+                  }
+                  return true;
+                })
+                .sort((a, b) => {
+                  if (submissionSortBy === 'SCORE_DESC') return (b.percentage ?? 0) - (a.percentage ?? 0);
+                  if (submissionSortBy === 'SCORE_ASC') return (a.percentage ?? 0) - (b.percentage ?? 0);
+                  if (submissionSortBy === 'INTEGRITY_ASC') return (a.integrityScore ?? 100) - (b.integrityScore ?? 100);
+                  if (submissionSortBy === 'NAME_ASC') return (a.employeeName || '').localeCompare(b.employeeName || '');
+                  return b.submissionId - a.submissionId;
+                });
               const visibleIds = filteredSubmissions.map((s) => s.submissionId);
               const allVisibleSelected =
                 visibleIds.length > 0 && visibleIds.every((id) => selectedSubmissionIds.includes(id));
@@ -2882,7 +3157,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
             refreshEmployees();
             setRosterNotice({
               type: 'success',
-              text: `Updated assigned examinations for ${assigningEmployee.fullName}.`,
+              text: `Updated / reassigned examinations for ${assigningEmployee.fullName}.`,
+            });
+          }}
+        />
+      )}
+
+      {/* Reset Login Credentials Modal */}
+      {resettingEmployee && (
+        <ResetCredentialsModal
+          employee={resettingEmployee}
+          onClose={() => setResettingEmployee(null)}
+          onResetSuccess={(message) => {
+            refreshEmployees();
+            setRosterNotice({
+              type: 'success',
+              text: message,
             });
           }}
         />

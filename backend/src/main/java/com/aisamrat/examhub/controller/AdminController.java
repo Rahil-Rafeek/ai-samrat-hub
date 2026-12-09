@@ -372,27 +372,55 @@ public class AdminController {
     @PostMapping("/employees/{id}/assign-exams")
     public ResponseEntity<com.aisamrat.examhub.dto.EmployeeDetailDto> assignExams(
             @PathVariable Long id,
-            @RequestBody Map<String, String> payload,
+            @RequestBody Map<String, Object> payload,
             org.springframework.security.core.Authentication auth) {
         String adminName = auth != null ? auth.getName() : "admin";
-        String examIds = payload.getOrDefault("assignedExamIds", "ALL");
-        return ResponseEntity.ok(onboardingService.assignExaminations(id, examIds, adminName));
+        Object rawIds = payload.get("assignedExamIds");
+        String examIds = rawIds != null ? rawIds.toString() : "ALL";
+        boolean resetAttempts = Boolean.TRUE.equals(payload.get("resetAttempts"));
+        boolean unlockLogin = Boolean.TRUE.equals(payload.get("unlockLogin"));
+        return ResponseEntity.ok(onboardingService.assignOrReassignExaminations(
+                id, examIds, resetAttempts, unlockLogin, adminName));
+    }
+
+    @PostMapping("/employees/{id}/reassign-exam")
+    public ResponseEntity<com.aisamrat.examhub.dto.EmployeeDetailDto> reassignExam(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> payload,
+            org.springframework.security.core.Authentication auth) {
+        String adminName = auth != null ? auth.getName() : "admin";
+        Object rawIds = payload != null ? payload.get("assignedExamIds") : null;
+        String examIds = rawIds != null ? rawIds.toString() : "ALL";
+        boolean unlockLogin = payload == null || !Boolean.FALSE.equals(payload.get("unlockLogin"));
+        return ResponseEntity.ok(onboardingService.assignOrReassignExaminations(
+                id, examIds, true, unlockLogin, adminName));
+    }
+
+    @PostMapping("/employees/{id}/reset-credentials")
+    public ResponseEntity<?> resetEmployeeCredentials(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> payload,
+            org.springframework.security.core.Authentication auth) {
+        try {
+            String adminName = auth != null ? auth.getName() : "admin";
+            String newPassword = payload != null && payload.get("newPassword") != null
+                    ? payload.get("newPassword").toString()
+                    : null;
+            boolean generatePassword = payload != null && Boolean.TRUE.equals(payload.get("generatePassword"));
+            boolean unlockLogin = payload == null || !Boolean.FALSE.equals(payload.get("unlockLogin"));
+            return ResponseEntity.ok(onboardingService.resetCredentials(
+                    id, newPassword, generatePassword, unlockLogin, adminName));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
     }
 
     @PostMapping("/employees/{id}/reset-login")
-    public ResponseEntity<Map<String, Object>> resetEmployeeLogin(@PathVariable Long id) {
-        Employee emp = employeeRepository.findById(id)
-                .orElseThrow(() -> new IllegalArgumentException("Employee not found with ID: " + id));
-        User user = emp.getUser();
-        if (user != null) {
-            user.setHasLoggedIn(false);
-            user.setLastLoginAt(null);
-            userRepository.save(user);
-        }
-        return ResponseEntity.ok(Map.of(
-                "success", true,
-                "message", "One-time login access reset successfully for " + (user != null ? user.getEmail() : emp.getEmployeeCode())
-        ));
+    public ResponseEntity<Map<String, Object>> resetEmployeeLogin(
+            @PathVariable Long id,
+            org.springframework.security.core.Authentication auth) {
+        String adminName = auth != null ? auth.getName() : "admin";
+        return ResponseEntity.ok(onboardingService.resetCredentials(id, null, false, true, adminName));
     }
 
     @GetMapping("/employees/details")

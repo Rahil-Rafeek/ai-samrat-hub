@@ -81,19 +81,14 @@ public class DataInitializerService implements CommandLineRunner {
         // 1. Seed Departments
         seedDepartments();
 
-        // 2. Seed Users & Demo Accounts
-        seedUsersAndEmployees();
+        boolean isTestProfile = environment != null
+                && Arrays.asList(environment.getActiveProfiles()).contains("test");
+
+        // 2. Seed Admin account (and demo employee only for JUnit 'test' profile)
+        seedUsersAndEmployees(isTestProfile);
 
         // 3. Seed Subjects
         seedSubjects();
-
-        // 4. Seed Examinations, Questions, Students & Test Employees (skip H2 JUnit 'test' profile)
-        boolean isTestProfile = environment != null
-                && Arrays.asList(environment.getActiveProfiles()).contains("test");
-        if (!isTestProfile) {
-            seedExaminationsAndQuestions();
-            seedCandidatesAndTestEmployees();
-        }
 
         log.info("AI SAMRAT Assessment Hub seed data initialization complete.");
     }
@@ -143,14 +138,14 @@ public class DataInitializerService implements CommandLineRunner {
         }
     }
 
-    private void seedUsersAndEmployees() {
+    private void seedUsersAndEmployees(boolean includeTestDemoEmployee) {
         if (!userRepository.existsByUsername("admin")) {
             User admin = new User("admin", passwordEncoder.encode("Admin@1234"), "System Administrator", "admin@aisamrat.com", Role.SUPER_ADMIN);
             userRepository.save(admin);
             log.info("Seeded Admin user: admin@aisamrat.com");
         }
 
-        if (!userRepository.existsByUsername("emp001")) {
+        if (includeTestDemoEmployee && !userRepository.existsByUsername("emp001")) {
             User empUser = new User("emp001", passwordEncoder.encode("Emp@1234"), "Test Employee", "employee@aisamrat.com", Role.EMPLOYEE);
             empUser.setEnabled(true);
             empUser = userRepository.save(empUser);
