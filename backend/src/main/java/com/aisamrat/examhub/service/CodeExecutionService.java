@@ -305,19 +305,109 @@ public class CodeExecutionService {
 
     public List<CodingProblem> getProblemsForUser(String username, boolean isAdmin) {
         List<CodingProblem> list = new ArrayList<>();
+        Employee emp = isAdmin ? null : resolveEmployee(username);
+        boolean hasAllAssignment = false;
         if (codingProblemRepository != null) {
-            Long employeeId = resolveEmployeeId(username);
             for (CodingProblemEntity entity : codingProblemRepository.findByActiveTrueOrderByIdDesc()) {
-                if (isAdmin || isAssignedToEmployee(entity.getAssignedEmployeeIds(), employeeId)) {
+                if (isAdmin || isAssignedToEmployee(entity.getAssignedEmployeeIds(), emp)) {
                     list.add(toCodingProblem(entity));
+                    if (entity.getAssignedEmployeeIds() == null
+                            || entity.getAssignedEmployeeIds().isBlank()
+                            || "ALL".equalsIgnoreCase(entity.getAssignedEmployeeIds().trim())) {
+                        hasAllAssignment = true;
+                    }
                 }
             }
         }
-        list.addAll(problemCatalog.values());
-        if (!isAdmin && username != null && !username.isBlank() && list.size() > 1) {
-            Collections.shuffle(list, new Random(username.toLowerCase(Locale.ROOT).hashCode()));
+        if (isAdmin) {
+            list.addAll(problemCatalog.values());
+            return list;
         }
-        return list;
+
+        // Include built-in Set A catalog when candidate has ALL-assigned problems or fewer than 5 DB problems
+        Map<String, List<CodingProblem>> bySet = new LinkedHashMap<>();
+        for (CodingProblem p : list) {
+            bySet.computeIfAbsent(extractSetKey(p.title()), k -> new ArrayList<>()).add(p);
+        }
+        if (hasAllAssignment || list.size() < 5) {
+            List<CodingProblem> setA = new ArrayList<>(problemCatalog.values());
+            bySet.put("SET A", setA);
+            list.addAll(setA);
+        }
+
+        if (list.isEmpty()) {
+            return list;
+        }
+
+        // Pick one shuffled 5-question set (2 Beginner, 2 Intermediate, 1 Hard) deterministically per student
+        long seed = (username != null && !username.isBlank())
+                ? username.toLowerCase(Locale.ROOT).hashCode()
+                : System.nanoTime();
+
+        List<List<CodingProblem>> eligibleSets = new ArrayList<>();
+        for (List<CodingProblem> setProblems : bySet.values()) {
+            if (hasRequiredCounts(setProblems)) {
+                eligibleSets.add(setProblems);
+            }
+        }
+
+        List<CodingProblem> selectedPool = !eligibleSets.isEmpty()
+                ? eligibleSets.get(Math.abs((int) (seed % eligibleSets.size())))
+                : list;
+
+        return buildShuffledFiveQuestionSet(selectedPool, seed);
+    }
+
+    private String extractSetKey(String title) {
+        if (title == null) return "CUSTOM";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\\(\\s*Set\\s+([A-Za-z0-9]+)\\s*\\)", java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(title);
+        if (m.find()) {
+            return "SET " + m.group(1).toUpperCase(Locale.ROOT);
+        }
+        return "CUSTOM";
+    }
+
+    private boolean hasRequiredCounts(List<CodingProblem> problems) {
+        int b = 0, i = 0, a = 0;
+        for (CodingProblem p : problems) {
+            String d = p.difficulty() != null ? p.difficulty().toUpperCase(Locale.ROOT) : "";
+            if ("BEGINNER".equals(d)) b++;
+            else if ("INTERMEDIATE".equals(d)) i++;
+            else if ("ADVANCED".equals(d) || "HARD".equals(d)) a++;
+        }
+        return b >= 2 && i >= 2 && a >= 1;
+    }
+
+    private List<CodingProblem> buildShuffledFiveQuestionSet(List<CodingProblem> pool, long seed) {
+        List<CodingProblem> beginner = new ArrayList<>();
+        List<CodingProblem> intermediate = new ArrayList<>();
+        List<CodingProblem> advanced = new ArrayList<>();
+        List<CodingProblem> other = new ArrayList<>();
+
+        for (CodingProblem p : pool) {
+            String d = p.difficulty() != null ? p.difficulty().toUpperCase(Locale.ROOT) : "";
+            if ("BEGINNER".equals(d)) beginner.add(p);
+            else if ("INTERMEDIATE".equals(d)) intermediate.add(p);
+            else if ("ADVANCED".equals(d) || "HARD".equals(d)) advanced.add(p);
+            else other.add(p);
+        }
+
+        Collections.shuffle(beginner, new Random(seed + 1));
+        Collections.shuffle(intermediate, new Random(seed + 2));
+        Collections.shuffle(advanced, new Random(seed + 3));
+
+        List<CodingProblem> paper = new ArrayList<>(5);
+        for (int idx = 0; idx < Math.min(2, beginner.size()); idx++) paper.add(beginner.get(idx));
+        for (int idx = 0; idx < Math.min(2, intermediate.size()); idx++) paper.add(intermediate.get(idx));
+        for (int idx = 0; idx < Math.min(1, advanced.size()); idx++) paper.add(advanced.get(idx));
+
+        if (paper.isEmpty()) {
+            paper.addAll(other);
+        }
+        Collections.shuffle(paper, new Random(seed + 4));
+        return paper;
     }
 
     public CodingProblem getProblem(String id) {
@@ -979,20 +1069,24 @@ public class CodeExecutionService {
         return "BEGINNER";
     }
 
-    private Long resolveEmployeeId(String username) {
+    private Employee resolveEmployee(String username) {
         if (username == null || userRepository == null || employeeRepository == null) return null;
         return userRepository.findByUsername(username)
                 .flatMap(u -> employeeRepository.findByUserId(u.getId()))
-                .map(Employee::getId)
                 .orElse(null);
     }
 
-    private boolean isAssignedToEmployee(String assignedIds, Long employeeId) {
-        if (assignedIds == null || assignedIds.isBlank() || "ALL".equalsIgnoreCase(assignedIds)) return true;
-        if ("NONE".equalsIgnoreCase(assignedIds) || employeeId == null) return false;
-        String target = String.valueOf(employeeId);
-        for (String part : assignedIds.split(",")) {
-            if (part.trim().equals(target)) return true;
+    private boolean isAssignedToEmployee(String assignedIds, Employee emp) {
+        if (assignedIds == null || assignedIds.isBlank() || "ALL".equalsIgnoreCase(assignedIds.trim())) return true;
+        if ("NONE".equalsIgnoreCase(assignedIds.trim()) || emp == null) return false;
+        boolean isGroup2 = "VVIT & BMSIT".equalsIgnoreCase(emp.getDesignation());
+        String targetId = String.valueOf(emp.getId());
+        for (String raw : assignedIds.split(",")) {
+            String part = raw.trim();
+            if ("ALL".equalsIgnoreCase(part)) return true;
+            if ("GROUP_1".equalsIgnoreCase(part) && !isGroup2) return true;
+            if ("GROUP_2".equalsIgnoreCase(part) && isGroup2) return true;
+            if (part.equals(targetId)) return true;
         }
         return false;
     }
