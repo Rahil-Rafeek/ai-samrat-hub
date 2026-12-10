@@ -78,9 +78,18 @@ export const CodingProblemModal: React.FC<CodingProblemModalProps> = ({
     { name: 'Hidden Case 1', input: '', expectedOutput: '', isHidden: true },
   ]);
 
-  const [assignMode, setAssignMode] = useState<'ALL' | 'SELECTED'>('ALL');
+  const [assignMode, setAssignMode] = useState<'ALL' | 'GROUP_1' | 'GROUP_2' | 'SELECTED'>('ALL');
   const [selectedEmpIds, setSelectedEmpIds] = useState<number[]>([]);
   const [empSearch, setEmpSearch] = useState('');
+
+  const group1Employees = employees.filter((e) => e.designation !== 'VVIT & BMSIT');
+  const group2Employees = employees.filter((e) => e.designation === 'VVIT & BMSIT');
+  const resolveAssignedValue = () => {
+    if (assignMode === 'ALL') return 'ALL';
+    if (assignMode === 'GROUP_1') return 'GROUP_1';
+    if (assignMode === 'GROUP_2') return 'GROUP_2';
+    return selectedEmpIds.join(',');
+  };
 
   const [submitting, setSubmitting] = useState(false);
   const [parsingPdf, setParsingPdf] = useState(false);
@@ -145,7 +154,7 @@ export const CodingProblemModal: React.FC<CodingProblemModalProps> = ({
     try {
       const formData = new FormData();
       formData.append('file', pdfFile);
-      formData.append('assignedEmployeeIds', assignMode === 'ALL' ? 'ALL' : selectedEmpIds.join(','));
+      formData.append('assignedEmployeeIds', resolveAssignedValue());
       const res: any = await apiRequest('/admin/coding-problems/import-pdf', {
         method: 'POST',
         body: formData,
@@ -213,8 +222,7 @@ export const CodingProblemModal: React.FC<CodingProblemModalProps> = ({
 
     setSubmitting(true);
     try {
-      const assignedEmployeeIds =
-        assignMode === 'ALL' ? 'ALL' : selectedEmpIds.join(',');
+      const assignedEmployeeIds = resolveAssignedValue();
       const constraints = constraintsText
         .split('\n')
         .map((s) => s.trim())
@@ -512,6 +520,28 @@ export const CodingProblemModal: React.FC<CodingProblemModalProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setAssignMode('GROUP_1')}
+                className={`p-2.5 rounded-xl border text-left font-semibold transition ${
+                  assignMode === 'GROUP_1'
+                    ? 'bg-blue-600 text-white border-blue-600'
+                    : 'bg-white text-slate-700 border-slate-200'
+                }`}
+              >
+                Group 1: Full Shortlisted ({group1Employees.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAssignMode('GROUP_2')}
+                className={`p-2.5 rounded-xl border text-left font-semibold transition ${
+                  assignMode === 'GROUP_2'
+                    ? 'bg-purple-600 text-white border-purple-600'
+                    : 'bg-white text-slate-700 border-slate-200'
+                }`}
+              >
+                Group 2: Full VVIT &amp; BMSIT ({group2Employees.length})
+              </button>
+              <button
+                type="button"
                 onClick={() => setAssignMode('SELECTED')}
                 className={`p-2.5 rounded-xl border text-left font-semibold transition ${
                   assignMode === 'SELECTED'
@@ -525,6 +555,31 @@ export const CodingProblemModal: React.FC<CodingProblemModalProps> = ({
 
             {assignMode === 'SELECTED' && (
               <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEmpIds(Array.from(new Set([...selectedEmpIds, ...group1Employees.map((e) => e.id)])))}
+                    className="px-2.5 py-1 rounded-lg bg-blue-100 text-blue-800 hover:bg-blue-200 font-semibold text-[11px]"
+                  >
+                    + Select Full Group 1 ({group1Employees.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedEmpIds(Array.from(new Set([...selectedEmpIds, ...group2Employees.map((e) => e.id)])))}
+                    className="px-2.5 py-1 rounded-lg bg-purple-100 text-purple-800 hover:bg-purple-200 font-semibold text-[11px]"
+                  >
+                    + Select Full Group 2 ({group2Employees.length})
+                  </button>
+                  {selectedEmpIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedEmpIds([])}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 font-semibold text-[11px]"
+                    >
+                      Clear Selection
+                    </button>
+                  )}
+                </div>
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                   <input

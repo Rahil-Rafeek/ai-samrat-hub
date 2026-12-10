@@ -98,6 +98,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const [showPseudocodeModal, setShowPseudocodeModal] = useState<boolean>(false);
   const [showCodingModal, setShowCodingModal] = useState<boolean>(false);
   const [customCodingProblems, setCustomCodingProblems] = useState<any[]>([]);
+  const [codingSetFilter, setCodingSetFilter] = useState<string>('ALL');
   const [assigningEmployee, setAssigningEmployee] = useState<EmployeeDetailDto | null>(null);
   const [resettingEmployee, setResettingEmployee] = useState<EmployeeDetailDto | null>(null);
 
@@ -2083,57 +2084,159 @@ return (
             </button>
           </div>
 
-          {customCodingProblems.length > 0 && (
-            <div className="bg-white border border-emerald-200 rounded-xl overflow-hidden">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-emerald-50/70 text-slate-500 uppercase tracking-wider border-b border-emerald-100">
-                  <tr>
-                    <th className="p-3">Coding Question</th>
-                    <th className="p-3">Difficulty</th>
-                    <th className="p-3">Test Cases</th>
-                    <th className="p-3">Assigned To</th>
-                    <th className="p-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {customCodingProblems.map((cp) => (
-                    <tr key={cp.id} className="hover:bg-slate-50">
-                      <td className="p-3 font-bold text-slate-900">
-                        {cp.title}
-                        <div className="text-[11px] font-normal text-slate-500">{cp.category}</div>
-                      </td>
-                      <td className="p-3">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">
-                          {cp.difficulty}
-                        </span>
-                      </td>
-                      <td className="p-3 font-mono font-semibold text-emerald-700">
-                        {cp.testCasesCount} case(s)
-                      </td>
-                      <td className="p-3 text-[11px] text-slate-600">
-                        {cp.assignedEmployeeIds === 'ALL'
-                          ? 'All Students'
-                          : `${String(cp.assignedEmployeeIds).split(',').length} Selected Student(s)`}
-                      </td>
-                      <td className="p-3 text-right">
+          {customCodingProblems.length > 0 && (() => {
+            const getProblemSetName = (title: string) => {
+              const m = title?.match(/\(\s*Set\s+([A-Za-z0-9]+)\s*\)/i);
+              return m ? `Set ${m[1].toUpperCase()}` : 'Custom';
+            };
+            const availableSets = Array.from(new Set(customCodingProblems.map((cp) => getProblemSetName(cp.title)))).sort();
+            const visibleProblems = codingSetFilter === 'ALL'
+              ? customCodingProblems
+              : customCodingProblems.filter((cp) => getProblemSetName(cp.title) === codingSetFilter);
+            const handleAssignProblem = async (problemId: number, assignedEmployeeIds: string) => {
+              try {
+                await apiRequest(`/admin/coding-problems/${problemId}/assign`, {
+                  method: 'PUT',
+                  body: JSON.stringify({ assignedEmployeeIds }),
+                });
+                setCustomCodingProblems((prev) =>
+                  prev.map((item) => (item.id === problemId ? { ...item, assignedEmployeeIds } : item))
+                );
+              } catch (err: any) {
+                alert(`Failed to update assignment: ${err.message}`);
+              }
+            };
+            const handleBulkAssignVisible = async (assignedEmployeeIds: string) => {
+              await Promise.all(visibleProblems.map((cp) => handleAssignProblem(cp.id, assignedEmployeeIds)));
+            };
+            return (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-xl border border-emerald-200">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setCodingSetFilter('ALL')}
+                      className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition ${codingSetFilter === 'ALL' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'}`}
+                    >
+                      All Sets ({customCodingProblems.length})
+                    </button>
+                    {availableSets.map((setName) => {
+                      const count = customCodingProblems.filter((cp) => getProblemSetName(cp.title) === setName).length;
+                      return (
                         <button
+                          key={setName}
                           type="button"
-                          onClick={async () => {
-                            if (!window.confirm(`Delete coding question "${cp.title}"?`)) return;
-                            await apiRequest(`/admin/coding-problems/${cp.id}`, { method: 'DELETE' });
-                            setCustomCodingProblems((prev) => prev.filter((item) => item.id !== cp.id));
-                          }}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                          onClick={() => setCodingSetFilter(setName)}
+                          className={`px-3 py-1 rounded-lg text-[11px] font-bold border transition ${codingSetFilter === setName ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'}`}
                         >
-                          Delete
+                          {setName} ({count})
                         </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-slate-500 mr-1">Assign {codingSetFilter === 'ALL' ? 'All' : codingSetFilter} to:</span>
+                    <button
+                      type="button"
+                      onClick={() => handleBulkAssignVisible('ALL')}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200"
+                    >
+                      All Students
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleBulkAssignVisible('GROUP_1')}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200"
+                    >
+                      Full Group 1
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleBulkAssignVisible('GROUP_2')}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200"
+                    >
+                      Full Group 2
+                    </button>
+                  </div>
+                </div>
+                <div className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                  Student Paper Rule: Each student receives 1 shuffled Set of <strong>5 questions (2 Beginner · 2 Intermediate · 1 Hard)</strong> from their assigned sets.
+                </div>
+                <div className="bg-white border border-emerald-200 rounded-xl overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-emerald-50/70 text-slate-500 uppercase tracking-wider border-b border-emerald-100">
+                      <tr>
+                        <th className="p-3">Set</th>
+                        <th className="p-3">Coding Question</th>
+                        <th className="p-3">Difficulty</th>
+                        <th className="p-3">Test Cases</th>
+                        <th className="p-3">Assigned Group / Target</th>
+                        <th className="p-3 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                      {visibleProblems.map((cp) => {
+                        const setName = getProblemSetName(cp.title);
+                        return (
+                          <tr key={cp.id} className="hover:bg-slate-50">
+                            <td className="p-3">
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+                                {setName}
+                              </span>
+                            </td>
+                            <td className="p-3 font-bold text-slate-900">
+                              {cp.title}
+                              <div className="text-[11px] font-normal text-slate-500">{cp.category}</div>
+                            </td>
+                            <td className="p-3">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700">
+                                {cp.difficulty}
+                              </span>
+                            </td>
+                            <td className="p-3 font-mono font-semibold text-emerald-700">
+                              {cp.testCasesCount} case(s)
+                            </td>
+                            <td className="p-3 text-[11px] text-slate-600">
+                              <select
+                                value={['ALL', 'GROUP_1', 'GROUP_2', 'GROUP_1,GROUP_2'].includes(cp.assignedEmployeeIds) ? cp.assignedEmployeeIds : 'CUSTOM'}
+                                onChange={(e) => {
+                                  if (e.target.value !== 'CUSTOM') {
+                                    handleAssignProblem(cp.id, e.target.value);
+                                  }
+                                }}
+                                className="px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                              >
+                                <option value="ALL">All Students (Group 1 &amp; 2)</option>
+                                <option value="GROUP_1">Group 1: Full Shortlisted</option>
+                                <option value="GROUP_2">Group 2: Full VVIT &amp; BMSIT</option>
+                                <option value="GROUP_1,GROUP_2">Both Group 1 &amp; Group 2</option>
+                                {!['ALL', 'GROUP_1', 'GROUP_2', 'GROUP_1,GROUP_2'].includes(cp.assignedEmployeeIds) && (
+                                  <option value="CUSTOM">{String(cp.assignedEmployeeIds).split(',').length} Selected Student(s)</option>
+                                )}
+                              </select>
+                            </td>
+                            <td className="p-3 text-right">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!window.confirm(`Delete coding question "${cp.title}"?`)) return;
+                                  await apiRequest(`/admin/coding-problems/${cp.id}`, { method: 'DELETE' });
+                                  setCustomCodingProblems((prev) => prev.filter((item) => item.id !== cp.id));
+                                }}
+                                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
+                              >
+                                Delete
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Upload Question Paper PDF & Answer Key -> Generate 4 Random Sets */}
