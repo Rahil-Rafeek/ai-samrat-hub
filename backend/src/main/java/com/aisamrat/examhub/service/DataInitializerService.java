@@ -198,7 +198,7 @@ public class DataInitializerService implements CommandLineRunner {
                             code != null && !code.isBlank() ? code : username.toUpperCase(),
                             asStringOrDefault(item.get("department"), "CSE & Allied"),
                             asStringOrDefault(item.get("designation"), "Candidate"),
-                            ""
+                            asStringOrDefault(item.get("phone"), "")
                     );
                     emp.setAccountStatus(AccountStatus.ACTIVE);
                     emp.setExamEligibility(ExamEligibility.ELIGIBLE);

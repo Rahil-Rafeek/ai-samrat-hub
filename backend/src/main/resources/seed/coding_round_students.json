@@ -1414,5 +1414,230 @@
     "department": "QA Verification",
     "designation": "Test Employee",
     "password": "Samrat@EBUu8F"
+  },
+  {
+    "employeeCode": "VB-001",
+    "fullName": "N.Sai Kiran",
+    "email": "saikiran0421a@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "6304454846",
+    "password": "Samrat@4uYXPE"
+  },
+  {
+    "employeeCode": "VB-002",
+    "fullName": "K.Rohit Sai",
+    "email": "rohitsaikamepalli@gmail.com",
+    "department": "VVIT",
+    "designation": "VVIT & BMSIT",
+    "phone": "8008160135",
+    "password": "Samrat@4btwdw"
+  },
+  {
+    "employeeCode": "VB-003",
+    "fullName": "T Neelima Krishna Sai",
+    "email": "neelimakrishnasai11@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "7995301728",
+    "password": "Samrat@YNxHdJ"
+  },
+  {
+    "employeeCode": "VB-004",
+    "fullName": "Suhas B P",
+    "email": "suhasbp37@gmail.com",
+    "department": "BMSIT",
+    "designation": "VVIT & BMSIT",
+    "phone": "9035709155",
+    "password": "Samrat@IK1iRC"
+  },
+  {
+    "employeeCode": "VB-005",
+    "fullName": "Shreyas M",
+    "email": "shreyasmvlucky@gmail.com",
+    "department": "BMSIT",
+    "designation": "VVIT & BMSIT",
+    "phone": "7204899119",
+    "password": "Samrat@FZZdjs"
+  },
+  {
+    "employeeCode": "VB-006",
+    "fullName": "Maurya Veer",
+    "email": "mauryaveer011@gmail.com",
+    "department": "BMSIT",
+    "designation": "VVIT & BMSIT",
+    "phone": "7019878780",
+    "password": "Samrat@ETG829"
+  },
+  {
+    "employeeCode": "VB-007",
+    "fullName": "N chaitanya Sri",
+    "email": "nuthalapatichaitanyasri@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "9963234471",
+    "password": "Samrat@Uxn6Vl"
+  },
+  {
+    "employeeCode": "VB-008",
+    "fullName": "D Manish Kumar Reddy",
+    "email": "manishkumar314998@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "9550938096",
+    "password": "Samrat@voc4Cn"
+  },
+  {
+    "employeeCode": "VB-009",
+    "fullName": "Mangalagiri Ruchitha",
+    "email": "ruchithamangalagiri@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "9603568835",
+    "password": "Samrat@Uqj1Zh"
+  },
+  {
+    "employeeCode": "VB-010",
+    "fullName": "Narne Bhavishya",
+    "email": "bhavishyanarne@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "7204571399",
+    "password": "Samrat@hygX4F"
+  },
+  {
+    "employeeCode": "VB-011",
+    "fullName": "G H Hemalatha",
+    "email": "ghhemalatha25@gmail.com",
+    "department": "BMSIT",
+    "designation": "VVIT & BMSIT",
+    "phone": "9535516154",
+    "password": "Samrat@nBXDVq"
+  },
+  {
+    "employeeCode": "VB-012",
+    "fullName": "Rakshitha B N",
+    "email": "rakshithabn5252@gmail.com",
+    "department": "BMSIT",
+    "designation": "VVIT & BMSIT",
+    "phone": "8317448425",
+    "password": "Samrat@XtSGC6"
+  },
+  {
+    "employeeCode": "VB-013",
+    "fullName": "Shaik Ayesha",
+    "email": "ayeshashaik6384@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "8008222314",
+    "password": "Samrat@biDSAw"
+  },
+  {
+    "employeeCode": "VB-014",
+    "fullName": "Pragna Papasani",
+    "email": "pragnapapasani03@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "7893122760",
+    "password": "Samrat@yrhXSO"
+  },
+  {
+    "employeeCode": "VB-015",
+    "fullName": "Shaik Pyarijan",
+    "email": "shaikpyarijan29@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "7075606456",
+    "password": "Samrat@bsa2ic"
+  },
+  {
+    "employeeCode": "VB-016",
+    "fullName": "Putta Sujitha",
+    "email": "sujitha6302@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "6302763446",
+    "password": "Samrat@RmlxMk"
+  },
+  {
+    "employeeCode": "VB-017",
+    "fullName": "Kotha Mohan Krishna",
+    "email": "alwaysmohankrishnan@gmail.com",
+    "department": "BMSIT",
+    "designation": "VVIT & BMSIT",
+    "phone": "7671830149",
+    "password": "Samrat@56Ota8"
+  },
+  {
+    "employeeCode": "VB-018",
+    "fullName": "Uggam Ramakrishna",
+    "email": "ramakrishnauggam9@gmail.com",
+    "department": "VVIT",
+    "designation": "VVIT & BMSIT",
+    "phone": "6303368608",
+    "password": "Samrat@4eiH0r"
+  },
+  {
+    "employeeCode": "VB-019",
+    "fullName": "Pathakota Chaitanya Swarup Reddy",
+    "email": "chaitanyaswarup4206@gmail.com",
+    "department": "BMSIT",
+    "designation": "VVIT & BMSIT",
+    "phone": "7569355181",
+    "password": "Samrat@ShQY0J"
+  },
+  {
+    "employeeCode": "VB-020",
+    "fullName": "Mamidala Naga Durga Balaji",
+    "email": "balajimamidala86@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "7995226264",
+    "password": "Samrat@Psfhqh"
+  },
+  {
+    "employeeCode": "VB-021",
+    "fullName": "Boramma R L",
+    "email": "borammalesappagol@gmail.com",
+    "department": "BMSIT",
+    "designation": "VVIT & BMSIT",
+    "phone": "8431982319",
+    "password": "Samrat@Wxcea0"
+  },
+  {
+    "employeeCode": "VB-022",
+    "fullName": "Sathvik Vemula",
+    "email": "sathvikvemula99@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "7780117700",
+    "password": "Samrat@veGQU4"
+  },
+  {
+    "employeeCode": "VB-023",
+    "fullName": "Pattan Mahaboob Subhani",
+    "email": "mspattan9@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "9949417887",
+    "password": "Samrat@DUjjPQ"
+  },
+  {
+    "employeeCode": "VB-024",
+    "fullName": "Naladala Mohanaprasanna",
+    "email": "mohanaprasannanaladala@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "8639266788",
+    "password": "Samrat@OjJSsz"
+  },
+  {
+    "employeeCode": "VB-025",
+    "fullName": "JEDE VENKATA PRASANTH",
+    "email": "jvprasanth2005@gmail.com",
+    "department": "VVITU",
+    "designation": "VVIT & BMSIT",
+    "phone": "7989321933",
+    "password": "Samrat@qWWPCR"
   }
 ]

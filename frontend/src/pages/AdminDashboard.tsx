@@ -149,6 +149,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const [selectedSubject, setSelectedSubject] = useState<string>('All');
   const [questionSearch, setQuestionSearch] = useState<string>('');
   const [employeeSearch, setEmployeeSearch] = useState<string>('');
+  const [studentGroupFilter, setStudentGroupFilter] = useState<'ALL' | 'SHORTLISTED' | 'VVIT_BMSIT'>('ALL');
 
   // Selected participant for feed inspection
   const [inspectedParticipant, setInspectedParticipant] = useState<LiveParticipant | null>(null);
@@ -698,12 +699,20 @@ if (loading && !stats) {
 
 // Filtered students
 const filteredEmployees = students.filter(e => {
+  const matchesGroup =
+    studentGroupFilter === 'ALL'
+      ? true
+      : studentGroupFilter === 'VVIT_BMSIT'
+      ? e.designation === 'VVIT & BMSIT'
+      : e.designation !== 'VVIT & BMSIT';
+  if (!matchesGroup) return false;
   const q = employeeSearch.toLowerCase();
   return (
     e.fullName?.toLowerCase().includes(q) ||
     e.email?.toLowerCase().includes(q) ||
     e.employeeCode?.toLowerCase().includes(q) ||
-    e.department?.toLowerCase().includes(q)
+    e.department?.toLowerCase().includes(q) ||
+    e.designation?.toLowerCase().includes(q)
   );
 });
 
@@ -902,6 +911,30 @@ return (
           </div>
         )}
 
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setStudentGroupFilter('ALL')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${studentGroupFilter === 'ALL' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+          >
+            All Candidates ({students.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStudentGroupFilter('SHORTLISTED')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${studentGroupFilter === 'SHORTLISTED' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+          >
+            Group 1: Shortlisted ({students.filter(s => s.designation !== 'VVIT & BMSIT').length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStudentGroupFilter('VVIT_BMSIT')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${studentGroupFilter === 'VVIT_BMSIT' ? 'bg-purple-600 text-white border-purple-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+          >
+            Group 2: VVIT & BMSIT ({students.filter(s => s.designation === 'VVIT & BMSIT').length})
+          </button>
+        </div>
+
         <div className="flex items-center space-x-3 bg-white p-3 rounded-xl border border-slate-200">
           <Search className="w-4 h-4 text-slate-400" />
           <input
@@ -920,6 +953,7 @@ return (
               <tr>
                 <th className="p-4">Candidate Name</th>
                 <th className="p-4">Registered Email</th>
+                <th className="p-4">Group / College</th>
                 <th className="p-4">Account Status</th>
                 <th className="p-4 text-right">Actions</th>
               </tr>
@@ -927,7 +961,7 @@ return (
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="p-8 text-center text-slate-400">
+                  <td colSpan={5} className="p-8 text-center text-slate-400">
                     No students or employees found. Use "+ Add Employee" or "Import Roster" to add candidates.
                   </td>
                 </tr>
@@ -936,6 +970,17 @@ return (
                   <tr key={e.id} className="hover:bg-slate-50/80 transition">
                     <td className="p-4 font-semibold text-slate-900">{e.fullName}</td>
                     <td className="p-4 text-slate-600">{e.email}</td>
+                    <td className="p-4">
+                      {e.designation === 'VVIT & BMSIT' ? (
+                        <span className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                          Group 2: VVIT & BMSIT ({e.department})
+                        </span>
+                      ) : (
+                        <span className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                          Group 1: Shortlisted ({e.department || 'General'})
+                        </span>
+                      )}
+                    </td>
                     <td className="p-4">
                       {e.accountStatus === 'ACTIVE' ? (
                         <span className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center space-x-1 w-max">

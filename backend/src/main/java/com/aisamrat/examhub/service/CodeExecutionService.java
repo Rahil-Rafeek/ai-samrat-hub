@@ -314,6 +314,9 @@ public class CodeExecutionService {
             }
         }
         list.addAll(problemCatalog.values());
+        if (!isAdmin && username != null && !username.isBlank() && list.size() > 1) {
+            Collections.shuffle(list, new Random(username.toLowerCase(Locale.ROOT).hashCode()));
+        }
         return list;
     }
 
