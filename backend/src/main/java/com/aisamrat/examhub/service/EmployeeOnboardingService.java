@@ -605,8 +605,9 @@ public class EmployeeOnboardingService {
                 r++;
             }
 
+            int[] colWidths = {8, 18, 34, 16, 36, 20};
             for (int c = 0; c < headers.length; c++) {
-                sheet.autoSizeColumn(c);
+                sheet.setColumnWidth(c, colWidths[c] * 256);
             }
             workbook.write(baos);
             return baos.toByteArray();
