@@ -53,7 +53,8 @@ import {
   Copy,
   X,
   Code,
-  Trash2
+  Trash2,
+  KeyRound
 } from 'lucide-react';
 import { DigitalCertificateView } from '../components/common/DigitalCertificateView';
 
@@ -101,6 +102,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const [codingSetFilter, setCodingSetFilter] = useState<string>('ALL');
   const [assigningEmployee, setAssigningEmployee] = useState<EmployeeDetailDto | null>(null);
   const [resettingEmployee, setResettingEmployee] = useState<EmployeeDetailDto | null>(null);
+  const [showBulkPasswordModal, setShowBulkPasswordModal] = useState<boolean>(false);
+  const [bulkPwdMode, setBulkPwdMode] = useState<'RANDOM' | 'CUSTOM'>('RANDOM');
+  const [bulkCustomPassword, setBulkCustomPassword] = useState<string>('');
+  const [bulkUnlockLogin, setBulkUnlockLogin] = useState<boolean>(true);
+  const [bulkIncludeTestEmployees, setBulkIncludeTestEmployees] = useState<boolean>(false);
+  const [assigningBulkPasswords, setAssigningBulkPasswords] = useState<boolean>(false);
+  const [hasGeneratedBulkPasswords, setHasGeneratedBulkPasswords] = useState<boolean>(false);
 
   // Submissions review & pseudocode evaluation modal
   const [selectedSubmission, setSelectedSubmission] = useState<SubmissionDetail | null>(null);
@@ -590,6 +598,49 @@ const handleDownloadEmployeesExcel = async () => {
   }
 };
 
+const handleExportBulkPasswordsExcel = async () => {
+  try {
+    setExportingSection('bulk-passwords');
+    await downloadBlob('/admin/employees/export-new-passwords-excel', 'AI_SAMRAT_Student_New_Passwords.xlsx');
+  } catch (err: any) {
+    alert(`New passwords export failed: ${err.message}`);
+  } finally {
+    setExportingSection(null);
+  }
+};
+
+const handleAssignBulkPasswords = async (e: React.FormEvent) => {
+  e.preventDefault();
+  if (bulkPwdMode === 'CUSTOM' && bulkCustomPassword.trim().length < 6) {
+    alert('Custom password must be at least 6 characters.');
+    return;
+  }
+  setAssigningBulkPasswords(true);
+  try {
+    const res: any = await apiRequest('/admin/employees/assign-new-passwords', {
+      method: 'POST',
+      body: JSON.stringify({
+        mode: bulkPwdMode,
+        customPassword: bulkPwdMode === 'CUSTOM' ? bulkCustomPassword.trim() : null,
+        unlockLogin: bulkUnlockLogin,
+        includeTestEmployees: bulkIncludeTestEmployees,
+      }),
+    });
+    setHasGeneratedBulkPasswords(true);
+    setShowBulkPasswordModal(false);
+    setRosterNotice({
+      type: 'success',
+      text: `${res.message || `Assigned new passwords to ${res.updatedCount} student(s).`} Downloading Excel...`,
+    });
+    await refreshEmployees();
+    await downloadBlob('/admin/employees/export-new-passwords-excel', 'AI_SAMRAT_Student_New_Passwords.xlsx');
+  } catch (err: any) {
+    alert(`Failed to assign new passwords: ${err.message}`);
+  } finally {
+    setAssigningBulkPasswords(false);
+  }
+};
+
 const handleDownloadQuestionsExcel = async () => {
   try {
     setExportingSection('questions');
@@ -873,7 +924,26 @@ return (
             </p>
           </div>
 
-          <div className="flex items-center space-x-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              onClick={() => setShowBulkPasswordModal(true)}
+              className="flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition shadow-xs"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span>Assign New Passwords</span>
+            </button>
+
+            {hasGeneratedBulkPasswords && (
+              <button
+                onClick={handleExportBulkPasswordsExcel}
+                disabled={exportingSection === 'bulk-passwords'}
+                className="flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50 transition shadow-xs"
+              >
+                <Download className="w-4 h-4" />
+                <span>{exportingSection === 'bulk-passwords' ? 'Exporting...' : 'Export New Passwords (.xlsx)'}</span>
+              </button>
+            )}
+
             <button
               onClick={handleDownloadEmployeesExcel}
               disabled={exportingSection === 'students'}
@@ -3747,6 +3817,120 @@ return (
           });
         }}
       />
+    )}
+
+    {/* Bulk Assign New Passwords & Export Excel Modal */}
+    {showBulkPasswordModal && (
+      <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <form
+          onSubmit={handleAssignBulkPasswords}
+          className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-md w-full overflow-hidden"
+        >
+          <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <div className="flex items-center space-x-2">
+              <KeyRound className="w-5 h-5 text-indigo-600" />
+              <h3 className="text-sm font-bold text-slate-900">Assign New Passwords to All Students</h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowBulkPasswordModal(false)}
+              className="text-slate-400 hover:text-slate-600"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-6 space-y-4 text-xs">
+            <p className="text-slate-600 leading-relaxed">
+              Generate and assign new passwords for all students, then automatically export their <strong>Name, Email &amp; New Password</strong> as an Excel sheet (<code>.xlsx</code>).
+            </p>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setBulkPwdMode('RANDOM')}
+                className={`p-3 rounded-xl border text-left font-bold transition ${
+                  bulkPwdMode === 'RANDOM'
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Unique Random
+                <div className={`text-[10px] font-normal mt-0.5 ${bulkPwdMode === 'RANDOM' ? 'text-indigo-100' : 'text-slate-400'}`}>
+                  Samrat@XXXXXX per student
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkPwdMode('CUSTOM')}
+                className={`p-3 rounded-xl border text-left font-bold transition ${
+                  bulkPwdMode === 'CUSTOM'
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Same Custom Password
+                <div className={`text-[10px] font-normal mt-0.5 ${bulkPwdMode === 'CUSTOM' ? 'text-indigo-100' : 'text-slate-400'}`}>
+                  Set one password for all
+                </div>
+              </button>
+            </div>
+
+            {bulkPwdMode === 'CUSTOM' && (
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">New Password for All Students</label>
+                <input
+                  type="text"
+                  required
+                  minLength={6}
+                  value={bulkCustomPassword}
+                  onChange={(e) => setBulkCustomPassword(e.target.value)}
+                  placeholder="Enter at least 6 characters (e.g. Samrat@2026)"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800"
+                />
+              </div>
+            )}
+
+            <label className="flex items-center space-x-2 text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={bulkUnlockLogin}
+                onChange={(e) => setBulkUnlockLogin(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600"
+              />
+              <span>Unlock 1-time login &amp; mark all Active / Eligible</span>
+            </label>
+
+            <label className="flex items-center space-x-2 text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={bulkIncludeTestEmployees}
+                onChange={(e) => setBulkIncludeTestEmployees(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600"
+              />
+              <span>Also update Test Employees (TEST-EMP-01 to 05)</span>
+            </label>
+          </div>
+
+          <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end space-x-2">
+            <button
+              type="button"
+              onClick={() => setShowBulkPasswordModal(false)}
+              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-200 transition"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={assigningBulkPasswords}
+              className="px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 transition flex items-center space-x-1.5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{assigningBulkPasswords ? 'Assigning & Exporting...' : 'Assign Passwords & Export (.xlsx)'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
     )}
   </div>
 );
