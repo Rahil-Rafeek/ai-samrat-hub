@@ -548,6 +548,42 @@ public class AdminController {
         return ResponseEntity.ok(onboardingService.resetCredentials(id, null, false, true, adminName));
     }
 
+    @PostMapping("/employees/assign-new-passwords")
+    public ResponseEntity<?> assignNewPasswordsToAllStudents(
+            @RequestBody(required = false) Map<String, Object> payload,
+            org.springframework.security.core.Authentication auth) {
+        try {
+            String adminName = auth != null ? auth.getName() : "admin";
+            String mode = payload != null && payload.get("mode") != null
+                    ? payload.get("mode").toString()
+                    : "RANDOM";
+            String customPassword = payload != null && payload.get("customPassword") != null
+                    ? payload.get("customPassword").toString()
+                    : null;
+            boolean unlockLogin = payload == null || !Boolean.FALSE.equals(payload.get("unlockLogin"));
+            boolean includeTestEmployees = payload != null && Boolean.TRUE.equals(payload.get("includeTestEmployees"));
+            return ResponseEntity.ok(onboardingService.assignNewPasswordsToAllStudents(
+                    mode, customPassword, unlockLogin, includeTestEmployees, adminName));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
+    @GetMapping("/employees/export-new-passwords-excel")
+    public ResponseEntity<?> downloadNewPasswordsExcel() {
+        try {
+            byte[] bytes = onboardingService.exportLastBulkPasswordsExcel();
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"AI_SAMRAT_Student_New_Passwords.xlsx\"")
+                    .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                    .body(bytes);
+        } catch (IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("success", false, "message", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("success", false, "message", e.getMessage()));
+        }
+    }
+
     @GetMapping("/employees/details")
     public ResponseEntity<List<com.aisamrat.examhub.dto.EmployeeDetailDto>> getEmployeeDetails() {
         return ResponseEntity.ok(onboardingService.getAllEmployees());

@@ -22,10 +22,13 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.ByteArrayOutputStream;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import org.apache.poi.ss.usermodel.*;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 @Service
 public class EmployeeOnboardingService {
@@ -43,6 +46,7 @@ public class EmployeeOnboardingService {
     private final PasswordEncoder passwordEncoder;
     private final EmailService emailService;
     private final SecureRandom secureRandom = new SecureRandom();
+    private volatile List<Map<String, String>> lastBulkAssignedCredentials = List.of();
 
     @Value("${examhub.app.base-url:http://localhost}")
     private String clientBaseUrl;
@@ -493,6 +497,121 @@ public class EmployeeOnboardingService {
             sb.append(PWD_ALPHABET.charAt(secureRandom.nextInt(PWD_ALPHABET.length())));
         }
         return sb.toString();
+    }
+
+    @Transactional
+    public Map<String, Object> assignNewPasswordsToAllStudents(
+            String mode,
+            String customPassword,
+            boolean unlockLogin,
+            boolean includeTestEmployees,
+            String adminUsername) {
+        boolean isCustom = "CUSTOM".equalsIgnoreCase(mode);
+        String trimmedCustom = customPassword != null ? customPassword.trim() : "";
+        if (isCustom && trimmedCustom.length() < 6) {
+            throw new IllegalArgumentException("Custom password must be at least 6 characters.");
+        }
+
+        List<Employee> allEmployees = employeeRepository.findAll();
+        allEmployees.sort(Comparator.comparing(Employee::getId));
+
+        List<User> usersToSave = new ArrayList<>();
+        List<Employee> employeesToSave = new ArrayList<>();
+        List<Map<String, String>> credentials = new ArrayList<>();
+
+        for (Employee employee : allEmployees) {
+            User user = employee.getUser();
+            if (user == null || user.getRole() == Role.SUPER_ADMIN) {
+                continue;
+            }
+            if (!includeTestEmployees && "Test Employee".equalsIgnoreCase(employee.getDesignation())) {
+                continue;
+            }
+
+            String plainPassword = isCustom ? trimmedCustom : generateRandomPassword();
+            user.setPassword(passwordEncoder.encode(plainPassword));
+            if (unlockLogin) {
+                user.setHasLoggedIn(false);
+                user.setLastLoginAt(null);
+                user.setEnabled(true);
+                employee.setAccountStatus(AccountStatus.ACTIVE);
+                employee.setExamEligibility(ExamEligibility.ELIGIBLE);
+                employee.setActivationToken(null);
+                employee.setActivationTokenExpiry(null);
+                employeesToSave.add(employee);
+            }
+            usersToSave.add(user);
+
+            Map<String, String> row = new LinkedHashMap<>();
+            row.put("employeeCode", employee.getEmployeeCode() != null ? employee.getEmployeeCode() : "");
+            row.put("fullName", user.getFullName() != null ? user.getFullName() : "");
+            row.put("department", employee.getDepartment() != null ? employee.getDepartment() : "");
+            row.put("email", user.getEmail() != null ? user.getEmail() : "");
+            row.put("newPassword", plainPassword);
+            credentials.add(row);
+        }
+
+        userRepository.saveAll(usersToSave);
+        if (!employeesToSave.isEmpty()) {
+            employeeRepository.saveAll(employeesToSave);
+        }
+        this.lastBulkAssignedCredentials = Collections.unmodifiableList(credentials);
+
+        auditLogRepository.save(new AuditLog(
+                adminUsername,
+                "BULK_PASSWORDS_ASSIGNED",
+                "UPDATED",
+                "Assigned new passwords to " + credentials.size() + " student(s) (mode="
+                        + (isCustom ? "CUSTOM" : "RANDOM") + ", unlockLogin=" + unlockLogin + ")",
+                null));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", true);
+        result.put("updatedCount", credentials.size());
+        result.put("credentials", credentials);
+        result.put("message", "Assigned new passwords to " + credentials.size() + " student(s).");
+        return result;
+    }
+
+    public byte[] exportLastBulkPasswordsExcel() throws Exception {
+        List<Map<String, String>> rows = this.lastBulkAssignedCredentials;
+        if (rows == null || rows.isEmpty()) {
+            throw new IllegalStateException("No bulk password assignment has been run yet. Click 'Assign New Passwords' first.");
+        }
+        try (Workbook workbook = new XSSFWorkbook(); ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            Sheet sheet = workbook.createSheet("Student New Passwords");
+            CellStyle headerStyle = workbook.createCellStyle();
+            Font headerFont = workbook.createFont();
+            headerFont.setBold(true);
+            headerStyle.setFont(headerFont);
+
+            String[] headers = {"S.No", "USN / Code", "Student Name", "Department", "Email ID (Login)", "New Password"};
+            Row headerRow = sheet.createRow(0);
+            for (int c = 0; c < headers.length; c++) {
+                Cell cell = headerRow.createCell(c);
+                cell.setCellValue(headers[c]);
+                cell.setCellStyle(headerStyle);
+            }
+
+            int r = 1;
+            for (Map<String, String> item : rows) {
+                Row row = sheet.createRow(r);
+                row.createCell(0).setCellValue(r);
+                row.createCell(1).setCellValue(item.getOrDefault("employeeCode", ""));
+                row.createCell(2).setCellValue(item.getOrDefault("fullName", ""));
+                row.createCell(3).setCellValue(item.getOrDefault("department", ""));
+                row.createCell(4).setCellValue(item.getOrDefault("email", ""));
+                row.createCell(5).setCellValue(item.getOrDefault("newPassword", ""));
+                r++;
+            }
+
+            int[] colWidths = {8, 18, 34, 16, 36, 20};
+            for (int c = 0; c < headers.length; c++) {
+                sheet.setColumnWidth(c, colWidths[c] * 256);
+            }
+            workbook.write(baos);
+            return baos.toByteArray();
+        }
     }
 
     public synchronized String generateNextEmployeeId() {
