@@ -490,3 +490,5 @@ exam-system/
 * **Copyright**: © 2026 AI SAMRAT PRIVATE LIMITED. All rights reserved.  
 
 *This software, assessment curricula, question banks, and certificate designs are proprietary enterprise assets of AI SAMRAT PRIVATE LIMITED.*
+#   a s s e s m e n t -  
+ 
