@@ -5,16 +5,18 @@ import { Layers, X, CheckCircle2, Code, BookOpen } from 'lucide-react';
 
 interface AssignExamsModalProps {
   employee: EmployeeDetailDto;
+  employees?: EmployeeDetailDto[];
   onClose: () => void;
   onAssigned: () => void;
 }
 
-export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, onClose, onAssigned }) => {
+export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, employees, onClose, onAssigned }) => {
+  const targetEmployees = employees?.length ? employees : [employee];
   const [exams, setExams] = useState<Examination[]>([]);
   const [loading, setLoading] = useState(true);
-  const [mode, setMode] = useState<'ALL' | 'SELECTED'>('ALL');
+  const [mode, setMode] = useState<'ALL' | 'SELECTED'>('SELECTED');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [resetAttempts, setResetAttempts] = useState<boolean>(true);
+  const [resetAttempts, setResetAttempts] = useState<boolean>(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -40,14 +42,15 @@ export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, on
           ? selectedIds.join(',')
           : 'NONE';
 
-      await apiRequest(`/admin/employees/${employee.id}/assign-exams`, {
-        method: 'POST',
-        body: JSON.stringify({
-          assignedExamIds,
-          resetAttempts,
-          unlockLogin: resetAttempts,
-        }),
-      });
+      const payload = { assignedExamIds, resetAttempts, unlockLogin: resetAttempts };
+      if (targetEmployees.length > 1) {
+        await apiRequest('/admin/employees/assign-exams/bulk', {
+          method: 'POST',
+          body: JSON.stringify({ ...payload, employeeIds: targetEmployees.map((item) => item.id) }),
+        });
+      } else {
+        await apiRequest(`/admin/employees/${employee.id}/assign-exams`, { method: 'POST', body: JSON.stringify(payload) });
+      }
       onAssigned();
       onClose();
     } catch (err: any) {
@@ -68,7 +71,9 @@ export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, on
             <div>
               <h2 className="text-sm font-bold text-slate-900">Assign / Reassign Examinations</h2>
               <p className="text-[11px] text-slate-500">
-                {employee.fullName} ({employee.employeeCode})
+                {targetEmployees.length === 1
+                  ? `${employee.fullName} (${employee.employeeCode})`
+                  : `${targetEmployees.length} selected candidates`}
               </p>
             </div>
           </div>
@@ -94,7 +99,7 @@ export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, on
             >
               <div>All Active Exams</div>
               <div className="text-[10px] font-normal text-slate-500 mt-0.5">
-                Employee sees every active MCQ &amp; Pseudocode test
+                Assign every active exam to {targetEmployees.length === 1 ? 'this candidate' : 'all selected candidates'}
               </div>
             </button>
             <button
@@ -108,7 +113,7 @@ export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, on
             >
               <div>Specific Exams Only</div>
               <div className="text-[10px] font-normal text-slate-500 mt-0.5">
-                Assign only checked tests below
+                Choose the exams {targetEmployees.length === 1 ? 'this candidate' : 'selected candidates'} can take
               </div>
             </button>
           </div>
@@ -178,10 +183,10 @@ export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, on
             />
             <div>
               <div className="font-bold text-amber-950">
-                Reassign Exam &amp; Allow Retake (Clear Missed / Previous Attempt &amp; Unlock Login)
+                Clear previous attempts and unlock login for a retake
               </div>
               <div className="text-[11px] text-amber-800 mt-0.5">
-                Use this when a student missed an exam due to an error, timeout, or technical disconnection. Clears their prior attempt for the assigned exam(s) and unlocks 1-time login.
+                Leave unchecked for a normal assignment. When selected, previous attempts for these exams are removed and login is unlocked.
               </div>
             </div>
           </label>
@@ -202,7 +207,7 @@ export const AssignExamsModal: React.FC<AssignExamsModalProps> = ({ employee, on
             className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition flex items-center space-x-1.5"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>{saving ? 'Saving...' : resetAttempts ? 'Reassign & Unlock Exam' : 'Save Assignments'}</span>
+            <span>{saving ? 'Saving...' : `Assign to ${targetEmployees.length} candidate${targetEmployees.length === 1 ? '' : 's'}`}</span>
           </button>
         </div>
       </div>

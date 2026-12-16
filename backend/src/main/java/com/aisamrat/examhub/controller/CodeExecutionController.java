@@ -46,6 +46,44 @@ public class CodeExecutionController {
         }
     }
 
+    @PostMapping("/violation")
+    public ResponseEntity<?> recordCodingViolation(
+            @RequestBody java.util.Map<String, String> payload,
+            Authentication authentication) {
+        if (authentication == null || authentication.getName() == null) {
+            return ResponseEntity.status(401).build();
+        }
+        try {
+            String attemptUuid = payload.get("attemptUuid");
+            if (attemptUuid == null || attemptUuid.isBlank()) {
+                return ResponseEntity.badRequest().body(java.util.Map.of("message", "No active coding attempt was found. Return to the assessment dashboard and start the exam again."));
+            }
+            com.aisamrat.examhub.enums.IntegrityEventType eventType =
+                    com.aisamrat.examhub.enums.IntegrityEventType.valueOf(payload.getOrDefault("eventType", ""));
+            return ResponseEntity.ok(codeExecutionService.recordCodingViolation(authentication.getName(), attemptUuid, eventType));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/drafts")
+    public ResponseEntity<?> saveCodingDrafts(@RequestBody java.util.Map<String, Object> payload,
+            Authentication authentication) {
+        if (authentication == null || authentication.getName() == null) return ResponseEntity.status(401).build();
+        String attemptUuid = payload.get("attemptUuid") == null ? "" : payload.get("attemptUuid").toString();
+        java.util.Map<String, String> drafts = new java.util.HashMap<>();
+        if (payload.get("drafts") instanceof java.util.Map<?, ?> rawDrafts) {
+            rawDrafts.forEach((key, value) -> {
+                if (key != null && value != null) drafts.put(key.toString(), value.toString());
+            });
+        }
+        try {
+            return ResponseEntity.ok(codeExecutionService.saveCodingDrafts(authentication.getName(), attemptUuid, drafts));
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            return ResponseEntity.badRequest().body(java.util.Map.of("message", ex.getMessage()));
+        }
+    }
+
     @GetMapping("/problems/{id}")
     public ResponseEntity<CodeExecutionService.CodingProblem> getProblemById(@PathVariable String id) {
         CodeExecutionService.CodingProblem problem = codeExecutionService.getProblem(id);

@@ -18,6 +18,7 @@ import java.util.*;
 
 @Service
 public class ExaminationEngineService {
+    private static final int PROCTORING_WARNING_LIMIT = 5;
 
     private static final Logger log = LoggerFactory.getLogger(ExaminationEngineService.class);
 
@@ -28,8 +29,10 @@ public class ExaminationEngineService {
     private final EmployeeRepository employeeRepository;
     private final SubmissionRepository submissionRepository;
     private final IntegrityEventRepository integrityEventRepository;
+    private final AuditLogRepository auditLogRepository;
     private final CertificateService certificateService;
     private final SimpMessagingTemplate messagingTemplate;
+    private final ExaminationBatchStatusService examinationBatchStatusService;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public ExaminationEngineService(
@@ -40,8 +43,10 @@ public class ExaminationEngineService {
             EmployeeRepository employeeRepository,
             SubmissionRepository submissionRepository,
             IntegrityEventRepository integrityEventRepository,
+            AuditLogRepository auditLogRepository,
             CertificateService certificateService,
-            SimpMessagingTemplate messagingTemplate) {
+            SimpMessagingTemplate messagingTemplate,
+            ExaminationBatchStatusService examinationBatchStatusService) {
         this.examinationRepository = examinationRepository;
         this.attemptRepository = attemptRepository;
         this.attemptQuestionRepository = attemptQuestionRepository;
@@ -49,8 +54,10 @@ public class ExaminationEngineService {
         this.employeeRepository = employeeRepository;
         this.submissionRepository = submissionRepository;
         this.integrityEventRepository = integrityEventRepository;
+        this.auditLogRepository = auditLogRepository;
         this.certificateService = certificateService;
         this.messagingTemplate = messagingTemplate;
+        this.examinationBatchStatusService = examinationBatchStatusService;
     }
 
     /**
@@ -75,6 +82,16 @@ public class ExaminationEngineService {
                             .orElseThrow(() -> new IllegalArgumentException("No examination available for subject: " + request.subject())));
         } else {
             throw new IllegalArgumentException("Either examinationId or subject must be provided");
+        }
+
+        if (!exam.isActive()) {
+            throw new IllegalStateException("This examination is not live. Ask the administrator to start it.");
+        }
+        if (!hasExamAccess(employee, exam.getId())) {
+            throw new IllegalStateException("This examination has not been assigned to your candidate account.");
+        }
+        if (!examinationBatchStatusService.isBatchAllowed(exam, employee)) {
+            throw new IllegalStateException("This examination is currently live for a different candidate batch.");
         }
 
         Instant now = Instant.now();
@@ -309,23 +326,39 @@ public class ExaminationEngineService {
 
     /**
      * Records violation events (Tab switch, Fullscreen exit, Media disconnections).
-     * Implements 3 Warnings + 4th Violation Auto-Termination policy.
+     * Implements five warnings and terminates on the sixth distinct event.
      */
     @Transactional
-    public Map<String, Object> recordViolation(String attemptUuid, ProctoringEventDto dto) {
-        ExaminationAttempt attempt = attemptRepository.findByAttemptUuid(attemptUuid)
+    public Map<String, Object> recordViolation(String attemptUuid, ProctoringEventDto dto, Long employeeId) {
+        ExaminationAttempt attempt = attemptRepository.findByAttemptUuidForUpdate(attemptUuid)
                 .orElseThrow(() -> new IllegalArgumentException("Attempt not found: " + attemptUuid));
 
+        if (!attempt.getEmployee().getId().equals(employeeId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Attempt does not belong to the authenticated candidate.");
+        }
+        if (dto == null || (dto.eventType() != IntegrityEventType.TAB_SWITCH && dto.eventType() != IntegrityEventType.FULLSCREEN_EXIT)) {
+            throw new IllegalArgumentException("Only explicit tab-hidden and fullscreen-exit events are counted as warnings.");
+        }
+
         if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
-            return Map.of("status", attempt.getStatus().name(), "terminated", true);
+            return Map.of("status", attempt.getStatus().name(), "terminated", true,
+                    "isTerminated", true, "violationNumber", attempt.getTabSwitchViolations());
+        }
+
+        List<IntegrityEvent> previousEvents = integrityEventRepository.findByAttemptIdOrderByTimestampAsc(attempt.getId());
+        if (!previousEvents.isEmpty()) {
+            IntegrityEvent latestEvent = previousEvents.get(previousEvents.size() - 1);
+            if (latestEvent.getEventType() == dto.eventType()
+                    && Duration.between(latestEvent.getTimestamp(), Instant.now()).toMillis() < 2500) {
+                return Map.of("ignored", true, "violationNumber", attempt.getTabSwitchViolations(), "isTerminated", false);
+            }
         }
 
         int violationNum = 1;
         boolean shouldTerminate = false;
         String warningMessage = "";
 
-        int limit = (attempt.getExamination() != null && attempt.getExamination().getTabSwitchLimit() != null)
-                ? attempt.getExamination().getTabSwitchLimit() : 3;
+        int limit = PROCTORING_WARNING_LIMIT;
 
         int current = attempt.getTabSwitchViolations() + 1;
         attempt.setTabSwitchViolations(current);
@@ -378,8 +411,8 @@ public class ExaminationEngineService {
                 attempt,
                 dto.eventType(),
                 violationNum,
-                dto.message() != null ? dto.message() : warningMessage,
-                dto.metadata()
+                warningMessage,
+                null
         );
         integrityEventRepository.save(event);
 
@@ -401,6 +434,78 @@ public class ExaminationEngineService {
                 "currentStatus", attempt.getStatus().name(),
                 "integrityScore", attempt.getIntegrityScore()
         );
+    }
+
+    @Transactional
+    public Map<String, Object> sendAdminProctorAction(String attemptUuid, String text, boolean warning, String adminUsername) {
+        ExaminationAttempt attempt = attemptRepository.findByAttemptUuidForUpdate(attemptUuid)
+                .orElseThrow(() -> new IllegalArgumentException("Active exam attempt not found."));
+        if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
+            throw new IllegalStateException("This candidate is no longer in an active exam.");
+        }
+        String message = text == null ? "" : text.trim();
+        if (message.isEmpty() || message.length() > 500) {
+            throw new IllegalArgumentException("Enter a message between 1 and 500 characters.");
+        }
+        int warningNumber = warning ? attempt.getTabSwitchViolations() + 1 : attempt.getTabSwitchViolations();
+        if (warning) attempt.setTabSwitchViolations(warningNumber);
+        String displayedMessage = warning ? "PROCTOR WARNING " + warningNumber + "/5: " + message : message;
+        IntegrityEvent event = integrityEventRepository.save(new IntegrityEvent(attempt,
+                warning ? IntegrityEventType.ADMIN_WARNING : IntegrityEventType.ADMIN_MESSAGE,
+                warning ? warningNumber : null, displayedMessage, "admin=" + adminUsername));
+        if (warning) {
+            attempt.setIntegrityScore(Math.max(0, attempt.getIntegrityScore() - 8.0));
+            if (warningNumber > PROCTORING_WARNING_LIMIT) {
+                String reason = "EXAMINATION TERMINATED by proctor after more than five warnings. " + message;
+                attempt.setStatus(AttemptStatus.TERMINATED_VIOLATION);
+                attempt.setTerminationReason(reason);
+                submitExamInternal(attempt, reason);
+                displayedMessage = reason;
+            } else if (warningNumber == PROCTORING_WARNING_LIMIT) {
+                displayedMessage += " This is the final warning; another warning will end the exam.";
+            }
+        }
+        attemptRepository.save(attempt);
+        auditLogRepository.save(new AuditLog(adminUsername, warning ? "PROCTOR_WARNING_SENT" : "CANDIDATE_MESSAGE_SENT",
+                warning ? "WARNING " + warningNumber : "MESSAGE", "To candidate " + attempt.getEmployee().getEmployeeCode() + ": " + message, null));
+        return Map.of("id", event.getId(), "message", displayedMessage, "warning", warning,
+                "warningNumber", warning ? warningNumber : 0, "terminated", attempt.getStatus() != AttemptStatus.IN_PROGRESS);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> getAdminProctorActions(String attemptUuid, Long afterId, Long employeeId) {
+        ExaminationAttempt attempt = attemptRepository.findByAttemptUuid(attemptUuid)
+                .orElseThrow(() -> new IllegalArgumentException("Exam attempt not found."));
+        if (!attempt.getEmployee().getId().equals(employeeId)) {
+            throw new org.springframework.security.access.AccessDeniedException("Attempt does not belong to the authenticated candidate.");
+        }
+        return integrityEventRepository.findByAttemptIdAndIdGreaterThanAndEventTypeInOrderByIdAsc(attempt.getId(),
+                        afterId == null ? 0L : afterId, List.of(IntegrityEventType.ADMIN_WARNING, IntegrityEventType.ADMIN_MESSAGE))
+                .stream().map(event -> Map.<String, Object>of("id", event.getId(), "message", event.getMessage(),
+                        "warning", event.getEventType() == IntegrityEventType.ADMIN_WARNING,
+                        "warningNumber", event.getViolationNumber() == null ? 0 : event.getViolationNumber(),
+                        "terminated", attempt.getStatus() != AttemptStatus.IN_PROGRESS))
+                .toList();
+    }
+
+    @Transactional
+    public Map<String, Object> endAttemptByProctor(String attemptUuid, String reason, String adminUsername) {
+        ExaminationAttempt attempt = attemptRepository.findByAttemptUuidForUpdate(attemptUuid)
+                .orElseThrow(() -> new IllegalArgumentException("Active exam attempt not found."));
+        if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
+            throw new IllegalStateException("This candidate is no longer in an active exam.");
+        }
+        String note = reason == null || reason.isBlank() ? "Session ended by proctor." : reason.trim();
+        if (note.length() > 500) throw new IllegalArgumentException("Reason must be 500 characters or fewer.");
+        attempt.setStatus(AttemptStatus.TERMINATED_VIOLATION);
+        attempt.setTerminationReason(note);
+        integrityEventRepository.save(new IntegrityEvent(attempt, IntegrityEventType.ADMIN_WARNING,
+                attempt.getTabSwitchViolations(), "EXAMINATION ENDED BY PROCTOR: " + note, "admin=" + adminUsername));
+        submitExamInternal(attempt, "Ended by proctor: " + note);
+        attemptRepository.save(attempt);
+        auditLogRepository.save(new AuditLog(adminUsername, "CANDIDATE_SESSION_ENDED", "TERMINATED",
+                "Ended live attempt for candidate " + attempt.getEmployee().getEmployeeCode() + ": " + note, null));
+        return Map.of("ended", true, "attemptUuid", attemptUuid);
     }
 
     /**
@@ -532,6 +637,25 @@ public class ExaminationEngineService {
         }
     }
 
+    private boolean hasExamAccess(Employee employee, Long examId) {
+        String assigned = employee.getAssignedExamIds();
+        if (assigned == null || assigned.isBlank() || assigned.equalsIgnoreCase("NONE")) {
+            return false;
+        }
+        if (assigned.equalsIgnoreCase("ALL")) {
+            return true;
+        }
+        for (String value : assigned.split(",")) {
+            try {
+                if (Long.parseLong(value.trim()) == examId) {
+                    return true;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return false;
+    }
+
     private ActiveExamResponse buildActiveExamResponse(ExaminationAttempt attempt, Instant now) {
         long remaining = Math.max(0, Duration.between(now, attempt.getExpectedEndTime()).getSeconds());
         List<AttemptQuestion> questions = attemptQuestionRepository.findByAttemptIdOrderByDisplayOrderAsc(attempt.getId());
@@ -604,8 +728,8 @@ public class ExaminationEngineService {
                 attempt.getExamination().getTotalMarks(),
                 dtos,
                 attempt.getExamination().getProctoringMode(),
-                attempt.getExamination().getTabSwitchLimit(),
-                attempt.getExamination().getFullscreenExitLimit(),
+                PROCTORING_WARNING_LIMIT,
+                PROCTORING_WARNING_LIMIT,
                 attempt.getTabSwitchViolations(),
                 attempt.getFullscreenExitViolations()
         );

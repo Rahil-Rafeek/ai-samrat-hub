@@ -1,11 +1,13 @@
 package com.aisamrat.examhub.service;
 
 import com.aisamrat.examhub.dto.CreatePseudocodeExamRequest;
+import com.aisamrat.examhub.entity.Employee;
 import com.aisamrat.examhub.entity.Examination;
 import com.aisamrat.examhub.entity.Question;
 import com.aisamrat.examhub.enums.Difficulty;
 import com.aisamrat.examhub.enums.ProctoringMode;
 import com.aisamrat.examhub.repository.ExaminationRepository;
+import com.aisamrat.examhub.repository.EmployeeRepository;
 import com.aisamrat.examhub.repository.QuestionRepository;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -42,14 +44,17 @@ public class QuestionPaperPdfService {
 
     private final QuestionRepository questionRepository;
     private final ExaminationRepository examinationRepository;
+    private final EmployeeRepository employeeRepository;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public QuestionPaperPdfService(
             QuestionRepository questionRepository,
-            ExaminationRepository examinationRepository
+            ExaminationRepository examinationRepository,
+            EmployeeRepository employeeRepository
     ) {
         this.questionRepository = questionRepository;
         this.examinationRepository = examinationRepository;
+        this.employeeRepository = employeeRepository;
     }
 
     private static class ParsedQuestion {
@@ -70,7 +75,8 @@ public class QuestionPaperPdfService {
             String subject,
             Integer durationMinutes,
             Double marksPerQuestion,
-            Double passingPercentage
+            Double passingPercentage,
+            String batch
     ) throws IOException {
         if (questionPdf == null || questionPdf.isEmpty()) {
             throw new IllegalArgumentException("Question paper PDF file is required.");
@@ -149,6 +155,7 @@ public class QuestionPaperPdfService {
                 q.setExplanation("Official answer key: Option " + pq.correctOption);
                 q.setMarks(marks);
                 q.setQuestionType("MCQ");
+                q.setSource("PDF_UPLOAD");
                 q.setApproved(true);
                 questionRepository.save(q);
                 totalSaved++;
@@ -168,12 +175,14 @@ public class QuestionPaperPdfService {
         exam.setTotalMarks(parsedQuestions.size() * marks);
         exam.setPassingPercentage(passing);
         exam.setProctoringMode(ProctoringMode.CALIBRATED);
-        exam.setTabSwitchLimit(3);
-        exam.setFullscreenExitLimit(3);
-        exam.setActive(true);
+        exam.setTabSwitchLimit(5);
+        exam.setFullscreenExitLimit(5);
+        exam.setActive(false);
+        exam.setActiveBatchIds("");
         exam.setExamType("MCQ");
         exam.setInstructions("Read each question carefully and select the best option. Questions are randomly assigned from Sets A, B, C, or D.");
-        examinationRepository.save(exam);
+        exam = examinationRepository.save(exam);
+        assignExamToBatch(exam.getId(), batch);
 
         return Map.of(
                 "message", "Question paper uploaded and randomly arranged into 4 sets (A, B, C, D).",
@@ -182,8 +191,56 @@ public class QuestionPaperPdfService {
                 "matchedAnswers", matchedAnswers,
                 "setsGenerated", setNames,
                 "totalQuestionsSaved", totalSaved,
-                "examCode", examCode
+                "examCode", examCode,
+                "assignedBatch", normalizeBatch(batch)
         );
+    }
+
+    private void assignExamToBatch(Long examId, String rawBatch) {
+        String batch = normalizeBatch(rawBatch);
+        if ("NONE".equals(batch)) {
+            return;
+        }
+        for (Employee employee : employeeRepository.findAll()) {
+            String employeeBatch = isGroupTwo(employee) ? "GROUP_2" : "GROUP_1";
+            boolean selected = "ALL".equals(batch)
+                    || "GROUP_1,GROUP_2".equals(batch)
+                    || batch.equals(employeeBatch);
+            if (!selected) {
+                continue;
+            }
+            String current = employee.getAssignedExamIds();
+            if (current != null && current.equalsIgnoreCase("ALL")) {
+                continue;
+            }
+            Set<Long> assignedIds = new LinkedHashSet<>();
+            if (current != null && !current.isBlank() && !current.equalsIgnoreCase("NONE")) {
+                for (String value : current.split(",")) {
+                    try {
+                        assignedIds.add(Long.parseLong(value.trim()));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            assignedIds.add(examId);
+            employee.setAssignedExamIds(assignedIds.stream()
+                    .map(String::valueOf)
+                    .collect(java.util.stream.Collectors.joining(",")));
+        }
+        employeeRepository.saveAll(employeeRepository.findAll());
+    }
+
+    private String normalizeBatch(String rawBatch) {
+        String batch = rawBatch == null ? "NONE" : rawBatch.trim().toUpperCase(Locale.ROOT);
+        return Set.of("ALL", "GROUP_1", "GROUP_2", "GROUP_1,GROUP_2", "NONE").contains(batch)
+                ? batch
+                : "NONE";
+    }
+
+    private boolean isGroupTwo(Employee employee) {
+        String groupText = ((employee.getDepartment() == null ? "" : employee.getDepartment()) + " "
+                + (employee.getDesignation() == null ? "" : employee.getDesignation()));
+        return groupText.matches("(?i).*\\b(vvit|bmsit)\\b.*");
     }
 
     private String extractPdfText(byte[] bytes) throws IOException {
@@ -361,8 +418,8 @@ public class QuestionPaperPdfService {
         exam.setTotalMarks(totalMarks);
         exam.setPassingPercentage(passing);
         exam.setProctoringMode(req.proctoringMode() != null ? req.proctoringMode() : ProctoringMode.CALIBRATED);
-        exam.setTabSwitchLimit(3);
-        exam.setFullscreenExitLimit(3);
+        exam.setTabSwitchLimit(5);
+        exam.setFullscreenExitLimit(5);
         exam.setActive(true);
         exam.setExamType("PSEUDOCODE");
         exam.setInstructions((req.instructions() != null && !req.instructions().isBlank())

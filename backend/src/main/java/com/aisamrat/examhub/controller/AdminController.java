@@ -2,9 +2,15 @@ package com.aisamrat.examhub.controller;
 
 import com.aisamrat.examhub.dto.AdminDashboardStatsDto;
 import com.aisamrat.examhub.dto.LiveProctoringParticipantDto;
+import com.aisamrat.examhub.dto.CreateManagedUserRequest;
+import com.aisamrat.examhub.dto.ManagedUserDto;
+import com.aisamrat.examhub.dto.UpdateManagedUserPermissionsRequest;
+import com.aisamrat.examhub.dto.CandidateImportPreviewDto;
+import com.aisamrat.examhub.dto.ExaminationCatalogDto;
 import com.aisamrat.examhub.entity.*;
 import com.aisamrat.examhub.enums.AttemptStatus;
 import com.aisamrat.examhub.enums.Role;
+import com.aisamrat.examhub.enums.FeaturePermission;
 import com.aisamrat.examhub.repository.*;
 import com.aisamrat.examhub.service.BackupService;
 import com.aisamrat.examhub.service.ReportingService;
@@ -18,12 +24,18 @@ import org.springframework.web.bind.annotation.*;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.io.ByteArrayOutputStream;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 @RestController
 @RequestMapping("/api/admin")
-@PreAuthorize("hasRole('SUPER_ADMIN')")
+@PreAuthorize("hasAnyRole('SUPER_ADMIN', 'EVALUATOR')")
 public class AdminController {
 
     private final ReportingService reportingService;
@@ -41,6 +53,9 @@ public class AdminController {
     private final ExaminationRepository examinationRepository;
     private final com.aisamrat.examhub.service.CodeExecutionService codeExecutionService;
     private final com.aisamrat.examhub.service.ProctoringSnapshotService proctoringSnapshotService;
+    private final com.aisamrat.examhub.service.ExaminationEngineService examinationEngineService;
+    private final AttemptQuestionRepository attemptQuestionRepository;
+    private final com.aisamrat.examhub.service.ExaminationBatchStatusService examinationBatchStatusService;
 
     public AdminController(
             ReportingService reportingService,
@@ -57,7 +72,10 @@ public class AdminController {
             com.aisamrat.examhub.service.QuestionPaperPdfService questionPaperPdfService,
             ExaminationRepository examinationRepository,
             com.aisamrat.examhub.service.CodeExecutionService codeExecutionService,
-            com.aisamrat.examhub.service.ProctoringSnapshotService proctoringSnapshotService) {
+            com.aisamrat.examhub.service.ProctoringSnapshotService proctoringSnapshotService,
+            com.aisamrat.examhub.service.ExaminationEngineService examinationEngineService,
+            AttemptQuestionRepository attemptQuestionRepository,
+            com.aisamrat.examhub.service.ExaminationBatchStatusService examinationBatchStatusService) {
         this.reportingService = reportingService;
         this.backupService = backupService;
         this.attemptRepository = attemptRepository;
@@ -73,6 +91,77 @@ public class AdminController {
         this.examinationRepository = examinationRepository;
         this.codeExecutionService = codeExecutionService;
         this.proctoringSnapshotService = proctoringSnapshotService;
+        this.examinationEngineService = examinationEngineService;
+        this.attemptQuestionRepository = attemptQuestionRepository;
+        this.examinationBatchStatusService = examinationBatchStatusService;
+    }
+
+    @GetMapping("/users")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public ResponseEntity<List<ManagedUserDto>> getManagedUsers() {
+        List<ManagedUserDto> users = userRepository.findByRole(Role.EVALUATOR).stream()
+                .map(this::toManagedUserDto)
+                .toList();
+        return ResponseEntity.ok(users);
+    }
+
+    @PostMapping("/users")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public ResponseEntity<?> createManagedUser(@RequestBody CreateManagedUserRequest request) {
+        String username = request.username() == null ? "" : request.username().trim();
+        String fullName = request.fullName() == null ? "" : request.fullName().trim();
+        String email = request.email() == null ? "" : request.email().trim().toLowerCase();
+        Set<FeaturePermission> permissions = request.permissions() == null ? Set.of() : Set.copyOf(request.permissions());
+
+        if (username.length() < 3 || !username.matches("[A-Za-z0-9._-]{3,50}"))
+            return ResponseEntity.badRequest().body(Map.of("message", "Username must be 3–50 characters and use only letters, numbers, dot, underscore, or hyphen."));
+        if (fullName.isBlank())
+            return ResponseEntity.badRequest().body(Map.of("message", "Full name is required."));
+        if (email.isBlank() || !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))
+            return ResponseEntity.badRequest().body(Map.of("message", "Enter a valid email address."));
+        if (request.password() == null || request.password().length() < 12)
+            return ResponseEntity.badRequest().body(Map.of("message", "Initial password must be at least 12 characters."));
+        if (permissions.isEmpty() || permissions.contains(FeaturePermission.CANDIDATE_PORTAL)) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Select at least one staff feature. Candidate Portal cannot be granted to staff."));
+        }
+        if (userRepository.existsByUsernameIgnoreCase(username) || userRepository.existsByEmailIgnoreCase(email)) {
+            return ResponseEntity.status(409).body(Map.of("message", "That username or email is already in use."));
+        }
+
+        User user = new User(username, passwordEncoder.encode(request.password()), fullName, email, Role.EVALUATOR);
+        user.setPermissions(permissions);
+        return ResponseEntity.ok(toManagedUserDto(userRepository.save(user)));
+    }
+
+    @PutMapping("/users/{id}/permissions")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public ResponseEntity<ManagedUserDto> updateManagedUserPermissions(
+            @PathVariable Long id,
+            @RequestBody UpdateManagedUserPermissionsRequest request) {
+        User user = userRepository.findById(id).orElse(null);
+        if (user == null || user.getRole() != Role.EVALUATOR) return ResponseEntity.notFound().build();
+        Set<FeaturePermission> permissions = request.permissions() == null ? Set.of() : Set.copyOf(request.permissions());
+        if (permissions.isEmpty() || permissions.contains(FeaturePermission.CANDIDATE_PORTAL)) {
+            return ResponseEntity.badRequest().build();
+        }
+        user.setPermissions(permissions);
+        return ResponseEntity.ok(toManagedUserDto(userRepository.save(user)));
+    }
+
+    @PutMapping("/users/{id}/status")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public ResponseEntity<ManagedUserDto> updateManagedUserStatus(
+            @PathVariable Long id,
+            @RequestBody Map<String, Boolean> request) {
+        User user = userRepository.findById(id).orElse(null);
+        if (user == null || user.getRole() != Role.EVALUATOR) return ResponseEntity.notFound().build();
+        user.setEnabled(Boolean.TRUE.equals(request.get("enabled")));
+        return ResponseEntity.ok(toManagedUserDto(userRepository.save(user)));
+    }
+
+    private ManagedUserDto toManagedUserDto(User user) {
+        return new ManagedUserDto(user.getId(), user.getUsername(), user.getFullName(), user.getEmail(),
+                user.getRole(), user.isEnabled(), FeaturePermission.effectiveFor(user), user.getCreatedAt());
     }
 
     @GetMapping("/dashboard/stats")
@@ -127,11 +216,13 @@ public class AdminController {
             @RequestParam("subject") String subject,
             @RequestParam(value = "durationMinutes", required = false, defaultValue = "60") Integer durationMinutes,
             @RequestParam(value = "marksPerQuestion", required = false, defaultValue = "2.0") Double marksPerQuestion,
-            @RequestParam(value = "passingPercentage", required = false, defaultValue = "60.0") Double passingPercentage
+            @RequestParam(value = "passingPercentage", required = false, defaultValue = "60.0") Double passingPercentage,
+            @RequestParam(value = "batch", required = false, defaultValue = "NONE") String batch
     ) {
         try {
             return ResponseEntity.ok(questionPaperPdfService.uploadAndGenerateFourSets(
-                    questionPdf, answerKeyFile, answerKeyText, subject, durationMinutes, marksPerQuestion, passingPercentage
+                    questionPdf, answerKeyFile, answerKeyText, subject, durationMinutes,
+                    marksPerQuestion, passingPercentage, batch
             ));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
@@ -154,21 +245,23 @@ public class AdminController {
     }
 
     @GetMapping("/examinations")
-    public ResponseEntity<List<Examination>> getActiveExaminations() {
-        return ResponseEntity.ok(
-                examinationRepository.findAll().stream()
-                        .filter(e -> !"CODING-ASSESSMENT".equalsIgnoreCase(e.getCode()))
-                        .toList()
-        );
+    public ResponseEntity<List<ExaminationCatalogDto>> getActiveExaminations() {
+        List<ExaminationCatalogDto> catalog = examinationRepository.findAll().stream()
+                .filter(e -> !"CODING-ASSESSMENT".equalsIgnoreCase(e.getCode()))
+                .map(this::toCatalogDto)
+                .toList();
+        return ResponseEntity.ok(catalog);
     }
 
     @PostMapping("/examinations/{id}/start")
     public ResponseEntity<?> startExamination(
             @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> payload,
             org.springframework.security.core.Authentication auth) {
         Examination exam = examinationRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Examination not found: " + id));
-        exam.setActive(true);
+        List<String> batchKeys = parseBatchKeys(payload);
+        examinationBatchStatusService.setBatchStatuses(exam, batchKeys, true);
         examinationRepository.save(exam);
         String adminName = auth != null ? auth.getName() : "admin";
         auditLogRepository.save(new AuditLog(adminName, "EXAM_STARTED", "ACTIVE",
@@ -180,15 +273,68 @@ public class AdminController {
     @org.springframework.transaction.annotation.Transactional
     public ResponseEntity<?> endExamination(
             @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> payload,
             org.springframework.security.core.Authentication auth) {
         Examination exam = examinationRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Examination not found: " + id));
-        exam.setActive(false);
+        List<String> batchKeys = parseBatchKeys(payload);
+        examinationBatchStatusService.setBatchStatuses(exam, batchKeys, false);
         examinationRepository.save(exam);
         String adminName = auth != null ? auth.getName() : "admin";
         auditLogRepository.save(new AuditLog(adminName, "EXAM_ENDED", "ENDED",
                 "Ended examination: " + exam.getTitle() + " (" + exam.getCode() + ")", null));
         return ResponseEntity.ok(Map.of("success", true, "active", false, "message", "Examination ended: " + exam.getTitle()));
+    }
+
+    private ExaminationCatalogDto toCatalogDto(Examination exam) {
+        return new ExaminationCatalogDto(
+                exam.getId(),
+                exam.getTitle(),
+                exam.getCode(),
+                exam.getSubject(),
+                exam.getSetName(),
+                exam.getDurationMinutes(),
+                exam.getTotalQuestions(),
+                exam.getMarksPerQuestion(),
+                exam.getTotalMarks(),
+                exam.getPassingPercentage(),
+                exam.getProctoringMode(),
+                exam.getExamType(),
+                exam.isActive(),
+                exam.getInstructions(),
+                examinationBatchStatusService.getBatchStatuses(exam)
+        );
+    }
+
+    private List<String> parseBatchKeys(Map<String, Object> payload) {
+        if (payload == null) {
+            return List.of();
+        }
+        Object rawKeys = payload.get("batchKeys");
+        if (rawKeys instanceof List<?> values) {
+            List<String> keys = values.stream()
+                    .filter(Objects::nonNull)
+                    .map(Object::toString)
+                    .map(String::trim)
+                    .map(String::toUpperCase)
+                    .distinct()
+                    .toList();
+            if (!keys.isEmpty()) {
+                return keys;
+            }
+        }
+        Object rawBatch = payload.get("batch");
+        if (rawBatch == null) {
+            return List.of();
+        }
+        String batch = rawBatch.toString().trim().toUpperCase();
+        if ("ALL".equals(batch) || batch.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(batch.split(","))
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .toList();
     }
 
     @GetMapping("/coding-exam/status")
@@ -214,6 +360,82 @@ public class AdminController {
     @GetMapping("/proctoring/snapshot/{attemptUuid}")
     public ResponseEntity<Map<String, Object>> getCandidateLiveSnapshot(@PathVariable String attemptUuid) {
         return ResponseEntity.ok(proctoringSnapshotService.getSnapshot(attemptUuid));
+    }
+
+    @GetMapping("/proctoring/{attemptUuid}/inspect")
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    public ResponseEntity<?> inspectLiveAttempt(@PathVariable String attemptUuid) {
+        ExaminationAttempt attempt = attemptRepository.findByAttemptUuid(attemptUuid).orElse(null);
+        if (attempt == null) return ResponseEntity.notFound().build();
+        List<Map<String, Object>> responses = attemptQuestionRepository
+                .findByAttemptIdOrderByDisplayOrderAsc(attempt.getId()).stream()
+                .map(aq -> {
+                    String selected = aq.getSelectedOption();
+                    String selectedText = selected == null ? "" : switch (selected) {
+                        case "A" -> aq.getOptionAText();
+                        case "B" -> aq.getOptionBText();
+                        case "C" -> aq.getOptionCText();
+                        case "D" -> aq.getOptionDText();
+                        default -> "";
+                    };
+                    Map<String, Object> item = new java.util.LinkedHashMap<>();
+                    item.put("order", aq.getDisplayOrder());
+                    item.put("question", aq.getQuestion().getQuestionText());
+                    item.put("type", aq.getQuestion().getQuestionType());
+                    item.put("selectedOption", selected);
+                    item.put("selectedOptionText", selectedText);
+                    item.put("textResponse", aq.getTextResponse());
+                    item.put("visited", aq.isVisited());
+                    item.put("answered", selected != null || (aq.getTextResponse() != null && !aq.getTextResponse().isBlank()));
+                    return item;
+                }).toList();
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("attemptUuid", attempt.getAttemptUuid());
+        result.put("candidateName", attempt.getEmployee().getUser().getFullName());
+        result.put("candidateCode", attempt.getEmployee().getEmployeeCode());
+        result.put("subject", attempt.getExamination().getSubject());
+        result.put("status", attempt.getStatus().name());
+        result.put("startedAt", attempt.getStartedAt());
+        result.put("answeredCount", attempt.getAnsweredCount());
+        result.put("totalQuestions", attempt.getTotalQuestions());
+        result.put("questions", responses);
+        return ResponseEntity.ok(result);
+    }
+
+    @PostMapping("/proctoring/{attemptUuid}/message")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN') or hasAuthority('PERM_PROCTORING_VIEW')")
+    public ResponseEntity<?> messageCandidate(@PathVariable String attemptUuid,
+            @RequestBody Map<String, String> payload, org.springframework.security.core.Authentication auth) {
+        try {
+            return ResponseEntity.ok(examinationEngineService.sendAdminProctorAction(
+                    attemptUuid, payload.get("message"), false, auth.getName()));
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        }
+    }
+
+    @PostMapping("/proctoring/{attemptUuid}/warning")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN') or hasAuthority('PERM_PROCTORING_VIEW')")
+    public ResponseEntity<?> warnCandidate(@PathVariable String attemptUuid,
+            @RequestBody Map<String, String> payload, org.springframework.security.core.Authentication auth) {
+        try {
+            return ResponseEntity.ok(examinationEngineService.sendAdminProctorAction(
+                    attemptUuid, payload.get("message"), true, auth.getName()));
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        }
+    }
+
+    @PostMapping("/proctoring/{attemptUuid}/end-session")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN') or hasAuthority('PERM_PROCTORING_VIEW')")
+    public ResponseEntity<?> endCandidateSession(@PathVariable String attemptUuid,
+            @RequestBody(required = false) Map<String, String> payload, org.springframework.security.core.Authentication auth) {
+        try {
+            return ResponseEntity.ok(examinationEngineService.endAttemptByProctor(attemptUuid,
+                    payload == null ? null : payload.get("reason"), auth.getName()));
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        }
     }
 
     @PostMapping("/examinations/pseudocode")
@@ -312,18 +534,24 @@ public class AdminController {
     public ResponseEntity<List<Question>> getQuestions(
             @RequestParam(required = false) String subject,
             @RequestParam(required = false) String setName) {
+        List<Question> currentQuestions;
         if (subject != null && setName != null) {
-            return ResponseEntity.ok(questionRepository.findBySubjectAndSetName(subject, setName));
+            currentQuestions = questionRepository.findBySubjectAndSetName(subject, setName);
         } else if (subject != null) {
-            return ResponseEntity.ok(questionRepository.findBySubject(subject));
+            currentQuestions = questionRepository.findBySubject(subject);
+        } else {
+            currentQuestions = questionRepository.findAll();
         }
-        return ResponseEntity.ok(questionRepository.findAll());
+        return ResponseEntity.ok(currentQuestions.stream()
+                .filter(question -> question.getSource() != null)
+                .toList());
     }
 
     @PostMapping("/questions")
     public ResponseEntity<Question> createQuestion(@RequestBody Question question) {
         question.setApproved(true);
         question.setVersion(1);
+        question.setSource("MANUAL");
         return ResponseEntity.ok(questionRepository.save(question));
     }
 
@@ -454,6 +682,52 @@ public class AdminController {
         return ResponseEntity.ok(employeeRepository.save(emp));
     }
 
+    @GetMapping("/employees/import-template")
+    public ResponseEntity<byte[]> downloadCandidateImportTemplate() throws Exception {
+        try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            var sheet = workbook.createSheet("Candidates");
+            Row header = sheet.createRow(0);
+            String[] columns = {"Full Name", "Email", "Department", "Designation", "Phone"};
+            for (int i = 0; i < columns.length; i++) {
+                header.createCell(i).setCellValue(columns[i]);
+                sheet.setColumnWidth(i, 24 * 256);
+            }
+            Row example = sheet.createRow(1);
+            example.createCell(0).setCellValue("Asha Kumar");
+            example.createCell(1).setCellValue("asha@example.com");
+            example.createCell(2).setCellValue("Computer Science");
+            example.createCell(3).setCellValue("Campus Placement 2026");
+            example.createCell(4).setCellValue("9876543210");
+            workbook.write(output);
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=assessment-candidate-import-template.xlsx")
+                    .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                    .body(output.toByteArray());
+        }
+    }
+
+    @PostMapping(value = "/employees/import-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> previewCandidateImport(@RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
+        try {
+            CandidateImportPreviewDto preview = onboardingService.previewCandidateImport(file);
+            return ResponseEntity.ok(preview);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @PostMapping(value = "/employees/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> importCandidates(
+            @RequestParam("file") org.springframework.web.multipart.MultipartFile file,
+            org.springframework.security.core.Authentication auth) {
+        try {
+            String adminName = auth != null ? auth.getName() : "admin";
+            return ResponseEntity.ok(onboardingService.importCandidates(file, adminName));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
     // Initial Roster Extraction & Provisioning
     @GetMapping("/roster/initial")
     public ResponseEntity<List<com.aisamrat.examhub.dto.RosterEntryDto>> getInitialRoster() {
@@ -494,6 +768,20 @@ public class AdminController {
         return ResponseEntity.ok(onboardingService.updateEmployeeStatus(id, status, adminName));
     }
 
+    @DeleteMapping("/employees/{id}")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    public ResponseEntity<?> deleteEmployee(
+            @PathVariable Long id,
+            org.springframework.security.core.Authentication auth) {
+        String adminName = auth != null ? auth.getName() : "admin";
+        try {
+            onboardingService.deleteEmployee(id, adminName);
+            return ResponseEntity.noContent().build();
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(404).body(Map.of("message", e.getMessage()));
+        }
+    }
+
     @PostMapping("/employees/{id}/assign-exams")
     public ResponseEntity<com.aisamrat.examhub.dto.EmployeeDetailDto> assignExams(
             @PathVariable Long id,
@@ -506,6 +794,54 @@ public class AdminController {
         boolean unlockLogin = Boolean.TRUE.equals(payload.get("unlockLogin"));
         return ResponseEntity.ok(onboardingService.assignOrReassignExaminations(
                 id, examIds, resetAttempts, unlockLogin, adminName));
+    }
+
+    @PostMapping("/employees/assign-exams/bulk")
+    public ResponseEntity<?> bulkAssignExams(@RequestBody Map<String, Object> payload,
+            org.springframework.security.core.Authentication auth) {
+        Object rawIds = payload.get("employeeIds");
+        if (!(rawIds instanceof List<?> values)) {
+            return ResponseEntity.badRequest().body(Map.of("message", "employeeIds must be a list."));
+        }
+        List<Long> employeeIds = new ArrayList<>();
+        try {
+            for (Object value : values) employeeIds.add(Long.valueOf(value.toString()));
+            Object rawExamIds = payload.get("assignedExamIds");
+            String examIds = rawExamIds == null ? "NONE" : rawExamIds.toString();
+            boolean resetAttempts = Boolean.TRUE.equals(payload.get("resetAttempts"));
+            boolean unlockLogin = Boolean.TRUE.equals(payload.get("unlockLogin"));
+            String adminName = auth != null ? auth.getName() : "admin";
+            return ResponseEntity.ok(onboardingService.bulkAssignExaminations(
+                    employeeIds, examIds, resetAttempts, unlockLogin, adminName));
+        } catch (NumberFormatException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Candidate IDs must be numeric."));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        }
+    }
+
+    @PostMapping("/examinations/{examId}/assign-candidates")
+    public ResponseEntity<?> assignExamToCandidates(@PathVariable Long examId,
+            @RequestBody Map<String, Object> payload,
+            org.springframework.security.core.Authentication auth) {
+        if (!examinationRepository.existsById(examId)) {
+            return ResponseEntity.notFound().build();
+        }
+        Object rawIds = payload.get("employeeIds");
+        if (!(rawIds instanceof List<?> values)) {
+            return ResponseEntity.badRequest().body(Map.of("message", "employeeIds must be a list."));
+        }
+        List<Long> employeeIds = new ArrayList<>();
+        try {
+            for (Object value : values) employeeIds.add(Long.valueOf(value.toString()));
+            boolean replace = Boolean.TRUE.equals(payload.get("replaceAssignments"));
+            String adminName = auth != null ? auth.getName() : "admin";
+            return ResponseEntity.ok(onboardingService.assignExamToCandidates(employeeIds, examId, replace, adminName));
+        } catch (NumberFormatException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Candidate IDs must be numeric."));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("message", ex.getMessage()));
+        }
     }
 
     @PostMapping("/employees/{id}/reassign-exam")

@@ -1,7 +1,6 @@
 package com.aisamrat.examhub.entity;
 
 import jakarta.persistence.*;
-import java.time.Instant;
 
 @Entity
 @Table(name = "departments")

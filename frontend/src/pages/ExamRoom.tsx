@@ -14,7 +14,6 @@ import {
   ShieldCheck,
   Camera,
   Maximize2,
-  Volume2,
   AlertOctagon
 } from 'lucide-react';
 
@@ -42,20 +41,20 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const [violationCount, setViolationCount] = useState<number>(initialExamData.currentTabSwitches || 0);
   const [isTerminated, setIsTerminated] = useState<boolean>(false);
   const [terminationCountdown, setTerminationCountdown] = useState<number>(3);
+  const [proctorActionIsWarning, setProctorActionIsWarning] = useState<boolean>(true);
+  const lastProctorActionIdRef = useRef<number>(0);
 
   // Live Webcam, AI Face Bounding Box & Proctoring States
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [headPositionStatus, setHeadPositionStatus] = useState<string>('Center • Focused');
+  const [headPositionStatus, setHeadPositionStatus] = useState<string>('Camera preview waiting');
   const [isExamFullscreen, setIsExamFullscreen] = useState<boolean>(!!document.fullscreenElement);
 
   // References for non-state tracking in high-frequency loops
-  const trackingStateRef = useRef<'FOCUSED' | 'LOOKING_AWAY' | 'ABSENT'>('FOCUSED');
-  const absenceStreakRef = useRef<number>(0);
-  const lookingAwayStreakRef = useRef<number>(0);
-  const lastViolationTimeRef = useRef<{ [key: string]: number }>({});
+  const lastViolationTimeRef = useRef<number>(0);
+  const wasFullscreenRef = useRef<boolean>(!!document.fullscreenElement);
   const localStreamRef = useRef<MediaStream | null>(null);
-  const detectorIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const detectorIntervalRef = useRef<number | null>(null);
   const terminationCountdownTimerRef = useRef<NodeJS.Timeout | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const heartbeatRef = useRef<NodeJS.Timeout | null>(null);
@@ -192,24 +191,18 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     };
   }, [exam.attemptUuid]);
 
-  // 3. Centralized Violation Reporter with Progressive 5-Warning Policy
+  // Centralized server-authoritative violation reporter with the five-warning policy
   const reportViolation = useCallback(
     async (
-      type: 'TAB_SWITCH' | 'FULLSCREEN_EXIT' | 'UNUSUAL_MOVEMENT' | 'FACE_NOT_DETECTED',
-      msg: string,
-      bypassCooldown = false
+      type: 'TAB_SWITCH' | 'FULLSCREEN_EXIT',
+      msg: string
     ) => {
       if (isTerminated) return;
 
       const now = Date.now();
-      const lastTime = lastViolationTimeRef.current[type] || 0;
-      // 3.5-second cooldown per category unless manually tested
-      if (!bypassCooldown && now - lastTime < 3500) {
-        return;
-      }
-      lastViolationTimeRef.current[type] = now;
-
-      playWarningAudioBeep();
+      // A tab-hide and fullscreen-exit event can describe the same action.
+      if (now - lastViolationTimeRef.current < 2500) return;
+      lastViolationTimeRef.current = now;
 
       try {
         const res: any = await apiRequest(`/employee/examinations/${exam.attemptUuid}/violation`, {
@@ -221,9 +214,12 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           }),
         });
 
+        if (res.ignored) return;
+
         setWarningMessage(res.warningMessage || msg);
         setViolationCount(res.violationNumber);
         setWarningModalOpen(true);
+        playWarningAudioBeep();
 
         if (res.isTerminated) {
           setIsTerminated(true);
@@ -238,19 +234,51 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
             setTerminationCountdown(count);
             if (count <= 0) {
               clearInterval(cdTimer);
-              handleAutoSubmit(res.warningMessage || 'Examination terminated due to exceeding 3 security warnings.');
+              handleAutoSubmit(res.warningMessage || 'Examination terminated after the fifth warning.');
             }
           }, 1000);
           terminationCountdownTimerRef.current = cdTimer;
         }
       } catch (e) {
         console.error('Failed to report integrity violation:', e);
+        setWarningMessage('Could not confirm whether the server recorded this integrity event. Stay in the exam and reconnect before continuing.');
+        setWarningModalOpen(true);
       }
     },
     [exam.attemptUuid, isTerminated]
   );
 
-  // 4. Page Visibility, Window Focus, & Fullscreen Listeners
+  useEffect(() => {
+    let active = true;
+    const pollActions = async () => {
+      try {
+        const actions = await apiRequest<Array<{ id: number; message: string; warning: boolean; warningNumber: number; terminated?: boolean }>>(
+          `/employee/examinations/${exam.attemptUuid}/proctor-actions?afterId=${lastProctorActionIdRef.current}`
+        );
+        if (!active || !actions.length) return;
+        for (const action of actions) {
+          lastProctorActionIdRef.current = Math.max(lastProctorActionIdRef.current, action.id);
+          setWarningMessage(action.message);
+          setProctorActionIsWarning(action.warning);
+          if (action.warning) setViolationCount(action.warningNumber);
+          setWarningModalOpen(true);
+          if (action.terminated) {
+            setIsTerminated(true);
+            if (timerRef.current) clearInterval(timerRef.current);
+            if (heartbeatRef.current) clearInterval(heartbeatRef.current);
+            window.setTimeout(() => void handleAutoSubmit(action.message), 3000);
+          }
+        }
+      } catch (error) {
+        console.error('Could not retrieve proctor messages:', error);
+      }
+    };
+    void pollActions();
+    const timer = window.setInterval(() => void pollActions(), 3000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [exam.attemptUuid]);
+
+  // Count explicit tab-hidden and fullscreen-exit browser events. Window blur alone is noisy.
   useEffect(() => {
     const handleVisibilityChange = () => {
       if (document.hidden) {
@@ -258,26 +286,22 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       }
     };
 
-    const handleWindowBlur = () => {
-      // Window lost focus (candidate clicked another app, desktop, secondary monitor)
-      reportViolation('TAB_SWITCH', 'Candidate switched focus outside examination workspace.');
-    };
-
     const handleFullscreenChange = () => {
       const isFs = !!document.fullscreenElement;
       setIsExamFullscreen(isFs);
-      if (!isFs) {
+      if (isFs) {
+        wasFullscreenRef.current = true;
+      } else if (wasFullscreenRef.current) {
+        wasFullscreenRef.current = false;
         reportViolation('FULLSCREEN_EXIT', 'Candidate exited full-screen examination workspace.');
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('fullscreenchange', handleFullscreenChange);
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
     };
   }, [reportViolation]);
@@ -291,15 +315,9 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     }
   };
 
-  // 5. Live Camera, Real-Time Computer Vision Frame Analysis & Canvas Overlay
+  // Camera preview for live proctor review
   useEffect(() => {
-    let detectorInterval: NodeJS.Timeout | null = null;
-
-    // Create offscreen canvas for high-speed frame pixel processing
-    const offscreen = document.createElement('canvas');
-    offscreen.width = 160;
-    offscreen.height = 120;
-    const offCtx = offscreen.getContext('2d', { willReadFrequently: true });
+    let detectorInterval: number | null = null;
 
     const startCamera = async () => {
       // Ensure no browser screen-sharing bar (Stop sharing / Hide) is active during the exam
@@ -321,167 +339,14 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
     startCamera();
 
-    // Check active screen share track
-    const screenStream = proctoringMedia.getScreenStream();
-    if (screenStream) {
-      const screenTrack = screenStream.getVideoTracks()[0];
-      if (screenTrack) {
-        screenTrack.onended = () => {
-          if (!isTerminated) {
-            reportViolation('UNUSUAL_MOVEMENT', 'Candidate stopped active screen sharing during examination.');
-          }
-        };
-      }
-    }
-
-    // 5A. Computer Vision Pixel Analyzer (Sampled every 750ms)
-    detectorInterval = setInterval(() => {
-      if (isTerminated) return;
+    // Camera frames are provided to the proctor for review. Pixel heuristics are not used as evidence.
+    detectorInterval = window.setInterval(() => {
       const video = videoRef.current;
-      if (!video || !offCtx || video.readyState < 2 || video.paused) return;
-
-      try {
-        // Draw downscaled frame to offscreen canvas
-        offCtx.drawImage(video, 0, 0, 160, 120);
-        const imgData = offCtx.getImageData(0, 0, 160, 120);
-        const data = imgData.data;
-
-        let inBoxSkinCount = 0;
-        let leftOuterSkinCount = 0;
-        let leftOuterTotal = 0;
-        let rightOuterSkinCount = 0;
-        let rightOuterTotal = 0;
-        let sumX = 0;
-        let sumY = 0;
-        let totalRoiPixels = 0;
-        let phoneGlarePixels = 0;
-        let lowerZonePixels = 0;
-
-            for (let y = 8; y < 114; y++) {
-              for (let x = 4; x < 156; x++) {
-                const idx = (y * 160 + x) * 4;
-                const r = data[idx];
-                const g = data[idx + 1];
-                const b = data[idx + 2];
-
-                // Robust multi-ethnicity skin-tone detection heuristic
-                const isSkin =
-                  r > 45 && g > 30 && b > 15 &&
-                  r > g && r > b &&
-                  (r - g) >= 8 && (r - b) >= 8 &&
-                  Math.max(r, g, b) - Math.min(r, g, b) >= 12;
-
-                const inGreenBox = x >= 34 && x <= 126 && y >= 18 && y <= 100;
-                if (inGreenBox) {
-                  totalRoiPixels++;
-                  if (isSkin) {
-                    inBoxSkinCount++;
-                    sumX += x;
-                    sumY += y;
-                  }
-                } else if (x < 30 && y >= 14 && y <= 104) {
-                  leftOuterTotal++;
-                  if (isSkin) leftOuterSkinCount++;
-                } else if (x > 130 && y >= 14 && y <= 104) {
-                  rightOuterTotal++;
-                  if (isSkin) rightOuterSkinCount++;
-                }
-
-                  if (y >= 62 && x >= 22 && x <= 138) {
-                    lowerZonePixels++;
-                      if ((b > 195 && r > 170 && g > 170 && b - r >= 10) || (r > 235 && g > 235 && b > 235)) {
-                        phoneGlarePixels++;
-                      }
-                    }
-                  }
-                }
-
-                const skinRatio = totalRoiPixels > 0 ? inBoxSkinCount / totalRoiPixels : 0;
-                const leftOuterRatio = leftOuterTotal > 0 ? leftOuterSkinCount / leftOuterTotal : 0;
-                const rightOuterRatio = rightOuterTotal > 0 ? rightOuterSkinCount / rightOuterTotal : 0;
-                const phoneGlareRatio = lowerZonePixels > 0 ? phoneGlarePixels / lowerZonePixels : 0;
-
-                  if (typeof (window as any).FaceDetector === 'function') {
-                    try {
-                      const fd = new (window as any).FaceDetector({ fastMode: true, maxDetectedFaces: 5 });
-                      fd.detect(offCtx.canvas)
-                        .then((faces: any[]) => {
-                          if (Array.isArray(faces) && faces.length > 1) {
-                            trackingStateRef.current = 'LOOKING_AWAY';
-                            setHeadPositionStatus('Multiple Persons Detected!');
-                            reportViolation('UNUSUAL_MOVEMENT', 'Multiple persons detected in camera frame. Only the candidate is permitted.');
-                          }
-                        })
-                        .catch(() => { });
-                    } catch { }
-                  }
-
-                  // Check 1: Other person detected or Candidate moved out of green box (calibrated to avoid false triggers)
-                  if (leftOuterRatio > 0.22 || rightOuterRatio > 0.22) {
-                    lookingAwayStreakRef.current += 1;
-                    if (lookingAwayStreakRef.current >= 4) {
-                      trackingStateRef.current = 'LOOKING_AWAY';
-                      setHeadPositionStatus('Other Person Detected!');
-                      lookingAwayStreakRef.current = 0;
-                      reportViolation('UNUSUAL_MOVEMENT', 'Another person detected in camera frame. Only the exam candidate may be present.');
-                    }
-                  } else if (skinRatio < 0.045) {
-                    absenceStreakRef.current += 1;
-                    lookingAwayStreakRef.current = 0;
-
-                    if (absenceStreakRef.current >= 5) {
-                      trackingStateRef.current = 'ABSENT';
-                      setHeadPositionStatus('Outside Green Box / Absent');
-                      absenceStreakRef.current = 0;
-                      reportViolation(
-                        'FACE_NOT_DETECTED',
-                        'Candidate moved out of the green box or face not detected.'
-                      );
-                    }
-                  } else if (phoneGlareRatio > 0.16) {
-                    lookingAwayStreakRef.current += 1;
-                    if (lookingAwayStreakRef.current >= 4) {
-                      trackingStateRef.current = 'LOOKING_AWAY';
-                      setHeadPositionStatus('Mobile / Gadget Detected');
-                      lookingAwayStreakRef.current = 0;
-                      reportViolation(
-                        'UNUSUAL_MOVEMENT',
-                        'Prohibited mobile phone or electronic gadget detected in frame.'
-                      );
-                    }
-                  } else {
-                    // Candidate Face is Present
-                    absenceStreakRef.current = 0;
-                    const normX = (sumX / inBoxSkinCount) / 160;
-                    const normY = (sumY / inBoxSkinCount) / 120;
-
-                    // Check 2: Sustained Looking Away / Head Moved Outside Center
-                    if (normX < 0.26 || normX > 0.74 || normY < 0.18 || normY > 0.76) {
-                      lookingAwayStreakRef.current += 1;
-
-                      if (lookingAwayStreakRef.current >= 4) {
-                        trackingStateRef.current = 'LOOKING_AWAY';
-                        setHeadPositionStatus('Moving Out of Box • Warning');
-                        lookingAwayStreakRef.current = 0;
-                        reportViolation(
-                          'UNUSUAL_MOVEMENT',
-                          'Sustained head movement / looking away detected outside center green box.'
-                        );
-                      }
-                    } else {
-                      // Normal Focused State
-                      lookingAwayStreakRef.current = 0;
-                      trackingStateRef.current = 'FOCUSED';
-                      setHeadPositionStatus('Center • Focused');
-                    }
-                  }
-                  } catch (err) {
-                    console.error('Frame analysis error:', err);
-                  }
-                }, 750);
+      setHeadPositionStatus(video && video.readyState >= 2 && !video.paused ? 'Camera preview active' : 'Camera reconnecting');
+    }, 1000);
     detectorIntervalRef.current = detectorInterval;
 
-    // 5B. High-FPS Bounding Box Canvas Rendering Loop
+    // Draw a static preview frame; it does not represent face or gaze detection.
     const drawFaceBox = () => {
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -492,20 +357,9 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      const state = trackingStateRef.current;
       let strokeColor = '#10B981'; // Emerald Green
       let pillBg = 'rgba(16, 185, 129, 0.9)';
-      let labelText = 'FACE VERIFIED: FOCUSED';
-
-      if (state === 'LOOKING_AWAY') {
-        strokeColor = '#F59E0B'; // Warning Amber
-        pillBg = 'rgba(245, 158, 11, 0.95)';
-        labelText = 'LOOKING AWAY DETECTED';
-      } else if (state === 'ABSENT') {
-        strokeColor = '#EF4444'; // Malpractice Crimson Red
-        pillBg = 'rgba(239, 68, 68, 0.95)';
-        labelText = 'NO FACE DETECTED';
-      }
+      let labelText = 'CAMERA PREVIEW ACTIVE';
 
       const boxX = w * 0.20;
       const boxY = h * 0.14;
@@ -515,7 +369,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       // Outer dashed frame
       ctx.strokeStyle = strokeColor;
       ctx.lineWidth = 2.5;
-      ctx.setLineDash(state === 'FOCUSED' ? [6, 3] : [3, 2]);
+      ctx.setLineDash([6, 3]);
       ctx.strokeRect(boxX, boxY, boxW, boxH);
       ctx.setLineDash([]);
 
@@ -600,13 +454,8 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
             employeeName: exam.employeeName,
             examTitle: exam.subject,
             imageBase64,
-            headPosition:
-              trackingStateRef.current === 'ABSENT'
-                  ? 'Outside Green Box / Absent'
-                  : trackingStateRef.current === 'LOOKING_AWAY'
-                      ? 'Warning • Movement / Person / Gadget'
-                      : 'Center • Focused',
-            trackingState: trackingStateRef.current,
+            headPosition: 'Camera preview active',
+            trackingState: 'CAMERA_PREVIEW',
             warnings: violationCount,
           }),
       })
@@ -863,7 +712,7 @@ return (
                 }`}
             />
             <span>
-              LIVE PROCTORED ({violationCount}/3 WARNINGS)
+              LIVE PROCTORED ({violationCount}/5 WARNINGS)
             </span>
           </span>
         </div>
@@ -906,7 +755,7 @@ return (
       <div className="bg-rose-600 text-white px-6 py-2.5 flex items-center justify-between text-xs font-bold sticky top-16 z-30 shadow-md">
         <div className="flex items-center space-x-2">
           <AlertOctagon className="w-4 h-4 animate-bounce" />
-          <span>EXAMINATION TERMINATED: Exceeded 3 proctoring warnings. Sealed answers auto-submitting in {terminationCountdown}s...</span>
+          <span>EXAMINATION TERMINATED: Exceeded 5 warnings. Sealed answers auto-submitting in {terminationCountdown}s...</span>
         </div>
         <button
           onClick={() => handleAutoSubmit(warningMessage)}
@@ -1101,7 +950,7 @@ return (
         </div>
       </main>
 
-      {/* Right Sidebar: Live Candidate Webcam + Proctoring Test Simulator + Question Palette */}
+      {/* Right Sidebar: Candidate Camera Preview + Question Palette */}
       <aside className="w-80 border-l border-slate-200 bg-white p-5 flex flex-col justify-between overflow-y-auto shrink-0 shadow-xs space-y-5">
         <div className="space-y-4">
           {/* LIVE WEBCAM WITH BOUNDING BOX */}
@@ -1144,71 +993,12 @@ return (
 
             <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex items-center justify-between">
               <span>
-                Head Position:{' '}
-                <b
-                  className={
-                    trackingStateRef.current === 'ABSENT'
-                      ? 'text-rose-600'
-                      : trackingStateRef.current === 'LOOKING_AWAY'
-                        ? 'text-amber-600'
-                        : 'text-emerald-700'
-                  }
-                >
+                Camera Status:{' '}
+                <b className="text-emerald-700">
                   {headPositionStatus}
                 </b>
               </span>
               <span className="text-[10px] text-slate-400 font-mono">15 FPS</span>
-            </div>
-          </div>
-
-          {/* PROCTORING TEST SIMULATOR TOOLBAR */}
-          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <div className="text-[10px] font-bold text-slate-600 uppercase tracking-wider flex items-center justify-between">
-              <span className="flex items-center space-x-1">
-                <Volume2 className="w-3 h-3 text-blue-600" />
-                <span>Proctoring Test Simulator</span>
-              </span>
-              <span className={`font-mono font-bold ${violationCount >= 4 ? 'text-rose-600' : 'text-blue-600'}`}>
-                {violationCount}/5 Warnings
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => reportViolation('TAB_SWITCH', 'Test: Candidate switched browser tab.', true)}
-                disabled={isTerminated}
-                className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-rose-400 hover:bg-rose-50 text-[10px] font-bold text-slate-700 hover:text-rose-700 transition flex items-center justify-center space-x-1 disabled:opacity-40"
-                title="Simulate Tab Switch malpractice"
-              >
-                <span>📑 Tab Switch</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => reportViolation('FACE_NOT_DETECTED', 'Test: Candidate face not detected in camera frame.', true)}
-                disabled={isTerminated}
-                className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-rose-400 hover:bg-rose-50 text-[10px] font-bold text-slate-700 hover:text-rose-700 transition flex items-center justify-center space-x-1 disabled:opacity-40"
-                title="Simulate Face Absent malpractice"
-              >
-                <span>👤 Face Absent</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => reportViolation('UNUSUAL_MOVEMENT', 'Test: Candidate turned head or looked away from exam.', true)}
-                disabled={isTerminated}
-                className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-amber-400 hover:bg-amber-50 text-[10px] font-bold text-slate-700 hover:text-amber-700 transition flex items-center justify-center space-x-1 disabled:opacity-40"
-                title="Simulate Looking Away malpractice"
-              >
-                <span>👀 Look Away</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => reportViolation('FULLSCREEN_EXIT', 'Test: Candidate exited full-screen exam mode.', true)}
-                disabled={isTerminated}
-                className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-rose-400 hover:bg-rose-50 text-[10px] font-bold text-slate-700 hover:text-rose-700 transition flex items-center justify-center space-x-1 disabled:opacity-40"
-                title="Simulate Fullscreen Exit malpractice"
-              >
-                <span>🖥️ Exit Fullscreen</span>
-              </button>
             </div>
           </div>
 
@@ -1347,7 +1137,7 @@ return (
           </div>
 
           <h3 className="text-lg font-bold text-slate-900">
-            {isTerminated ? 'EXAMINATION TERMINATED' : 'PROCTORING INTEGRITY WARNING'}
+            {isTerminated ? 'EXAMINATION TERMINATED' : proctorActionIsWarning ? 'PROCTORING INTEGRITY WARNING' : 'MESSAGE FROM EXAM PROCTOR'}
           </h3>
 
           <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs leading-relaxed font-semibold">
@@ -1356,8 +1146,10 @@ return (
 
           <p className="text-xs text-slate-500">
             {isTerminated
-              ? `Your examination attempt has been automatically terminated due to repeated security violations. Answers submitted prior to termination are sealed. Redirecting in ${terminationCountdown} seconds...`
-              : `Security Warning ${violationCount} of 3. The system permits up to 3 warnings before automatic examination termination.`}
+              ? 'Your exam has been ended by the proctor. Your saved answers have been submitted.'
+              : proctorActionIsWarning
+                ? `Security Warning ${violationCount} of 5. A sixth warning will terminate this attempt.`
+                : 'Please read and follow the proctor’s instruction, then return to your examination.'}
           </p>
 
           {isTerminated ? (

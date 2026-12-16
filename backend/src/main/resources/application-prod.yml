@@ -19,9 +19,9 @@ spring:
     show-sql: false
     properties:
       hibernate:
-        format_sql: false
+        "[format_sql]": false
         jdbc:
-          batch_size: 50
+          "[batch_size]": 50
   data:
     redis:
       host: ${SPRING_DATA_REDIS_HOST:redis}

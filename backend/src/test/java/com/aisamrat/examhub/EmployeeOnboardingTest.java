@@ -2,11 +2,8 @@ package com.aisamrat.examhub;
 
 import com.aisamrat.examhub.dto.*;
 import com.aisamrat.examhub.entity.Employee;
-import com.aisamrat.examhub.entity.User;
 import com.aisamrat.examhub.enums.AccountStatus;
-import com.aisamrat.examhub.enums.Role;
 import com.aisamrat.examhub.repository.EmployeeRepository;
-import com.aisamrat.examhub.repository.UserRepository;
 import com.aisamrat.examhub.service.EmployeeOnboardingService;
 import com.aisamrat.examhub.service.IntelligenceService;
 import com.aisamrat.examhub.service.AuthService;
@@ -37,9 +34,6 @@ class EmployeeOnboardingTest {
 
     @Autowired
     private EmployeeRepository employeeRepository;
-
-    @Autowired
-    private UserRepository userRepository;
 
     @Test
     @DisplayName("Verify Initial Roster Extraction from Screenshot 1 & 2 (43 Entries)")

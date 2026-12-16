@@ -3,14 +3,10 @@ package com.aisamrat.examhub.service;
 import com.aisamrat.examhub.dto.AuthRequest;
 import com.aisamrat.examhub.dto.AuthResponse;
 import com.aisamrat.examhub.entity.Employee;
-import com.aisamrat.examhub.entity.ExaminationAttempt;
-import com.aisamrat.examhub.entity.Submission;
 import com.aisamrat.examhub.entity.User;
-import com.aisamrat.examhub.enums.AttemptStatus;
 import com.aisamrat.examhub.enums.Role;
+import com.aisamrat.examhub.enums.FeaturePermission;
 import com.aisamrat.examhub.repository.EmployeeRepository;
-import com.aisamrat.examhub.repository.ExaminationAttemptRepository;
-import com.aisamrat.examhub.repository.SubmissionRepository;
 import com.aisamrat.examhub.repository.UserRepository;
 import com.aisamrat.examhub.security.JwtTokenProvider;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -19,29 +15,22 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.List;
 
 @Service
 public class AuthService {
 
     private final UserRepository userRepository;
     private final EmployeeRepository employeeRepository;
-    private final ExaminationAttemptRepository attemptRepository;
-    private final SubmissionRepository submissionRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider tokenProvider;
 
     public AuthService(
             UserRepository userRepository,
             EmployeeRepository employeeRepository,
-            ExaminationAttemptRepository attemptRepository,
-            SubmissionRepository submissionRepository,
             PasswordEncoder passwordEncoder,
             JwtTokenProvider tokenProvider) {
         this.userRepository = userRepository;
         this.employeeRepository = employeeRepository;
-        this.attemptRepository = attemptRepository;
-        this.submissionRepository = submissionRepository;
         this.passwordEncoder = passwordEncoder;
         this.tokenProvider = tokenProvider;
     }
@@ -99,7 +88,8 @@ public class AuthService {
                 employeeId,
                 employeeCode,
                 department,
-                designation
+                designation,
+                FeaturePermission.effectiveFor(user)
         );
     }
 
@@ -160,7 +150,8 @@ public class AuthService {
                 employee.getId(),
                 employee.getEmployeeCode(),
                 employee.getDepartment(),
-                employee.getDesignation()
+                employee.getDesignation(),
+                FeaturePermission.effectiveFor(user)
         );
     }
 }

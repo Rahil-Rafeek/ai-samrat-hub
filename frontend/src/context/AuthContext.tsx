@@ -64,6 +64,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       employeeCode: response.employeeCode,
       department: response.department,
       designation: response.designation,
+      permissions: response.permissions || [],
       token: response.token,
     };
 
@@ -88,6 +89,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       employeeCode: response.employeeCode,
       department: response.department,
       designation: response.designation,
+      permissions: response.permissions || [],
       token: response.token,
     };
 

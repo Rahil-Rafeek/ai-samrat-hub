@@ -10,6 +10,7 @@ interface NavbarProps {
 
 export const Navbar: React.FC<NavbarProps> = ({ onNavigate, activeView: _activeView }) => {
   const { user, logout } = useAuth();
+  const isSuperAdmin = user?.role === 'SUPER_ADMIN';
 
   const getRoleBadge = (role?: string) => {
     switch (role) {
@@ -39,40 +40,32 @@ export const Navbar: React.FC<NavbarProps> = ({ onNavigate, activeView: _activeV
       <div 
         className="flex items-center space-x-3 cursor-pointer group" 
         onClick={() => onNavigate && onNavigate('dashboard')}
-        title="AI SAMRAT Assessment Hub"
       >
         <CompanyLogo size="md" showText={false} />
-        <div className="flex flex-col">
-          <div className="flex items-center space-x-2">
-            <span className="font-extrabold text-lg tracking-tight text-slate-900">
-              AI SAMRAT
-            </span>
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-semibold tracking-wide">
-              ASSESSMENT HUB
-            </span>
-          </div>
-          <span className="text-[10px] text-slate-500 font-medium tracking-tight">
-            Enterprise Assessment, Proctoring & Certification
-          </span>
-        </div>
       </div>
 
       <div className="flex items-center space-x-4">
         {user ? (
           <div className="flex items-center space-x-4">
             <div className="flex items-center space-x-3 pr-4 border-r border-slate-200">
-              <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 font-bold text-xs">
-                {user.fullName ? user.fullName.charAt(0).toUpperCase() : <User className="w-4 h-4" />}
-              </div>
+              {!isSuperAdmin && (
+                <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 font-bold text-xs">
+                  {user.fullName ? user.fullName.charAt(0).toUpperCase() : <User className="w-4 h-4" />}
+                </div>
+              )}
               <div className="text-right">
                 <div className="flex items-center justify-end space-x-2">
-                  <span className="text-sm font-semibold text-slate-900">{user.fullName}</span>
+                  {!isSuperAdmin && (
+                    <span className="text-sm font-semibold text-slate-900">{user.fullName}</span>
+                  )}
                   {getRoleBadge(user.role)}
                 </div>
-                <p className="text-xs text-slate-500">
-                  {user.employeeCode ? `${user.employeeCode} • ` : ''}
-                  {user.department || user.designation || 'Staff'}
-                </p>
+                {!isSuperAdmin && (
+                  <p className="text-xs text-slate-500">
+                    {user.employeeCode ? `${user.employeeCode} • ` : ''}
+                    {user.department || user.designation || 'Staff'}
+                  </p>
+                )}
               </div>
             </div>
 

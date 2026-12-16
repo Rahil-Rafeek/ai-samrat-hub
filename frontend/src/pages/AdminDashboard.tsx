@@ -3,14 +3,10 @@ import {
   AdminStats,
   LiveParticipant,
   SubmissionDetail,
-  BackupRecord,
   EmployeeDetailDto,
-  IntelligenceSummaryDto,
-  SystemHealthDto,
   Examination
 } from '../types';
 import { apiRequest, downloadBlob } from '../services/api';
-import { RosterImportModal } from '../components/admin/RosterImportModal';
 import { AddEmployeeModal } from '../components/admin/AddEmployeeModal';
 import { PseudocodeTestModal } from '../components/admin/PseudocodeTestModal';
 import { AssignExamsModal } from '../components/admin/AssignExamsModal';
@@ -25,61 +21,61 @@ import {
   ResponsiveContainer
 } from 'recharts';
 import {
-  LayoutDashboard,
   Video,
-  FileCheck,
-  ShieldAlert,
   BookOpen,
   Award,
-  HardDrive,
-  Users,
   Download,
   Search,
   RefreshCw,
   Monitor,
-  Sparkles,
-  Activity,
   CheckCircle2,
   AlertTriangle,
   UserPlus,
   Lock,
-  Server,
-  Cpu,
-  Layers,
-  Database,
-  BarChart3,
   FileSpreadsheet,
   Eye,
   Copy,
   X,
   Code,
   Trash2,
-  KeyRound
+  KeyRound,
+  MoreHorizontal,
+  ClipboardList
 } from 'lucide-react';
 import { DigitalCertificateView } from '../components/common/DigitalCertificateView';
+import { useAuth } from '../context/AuthContext';
+import { TeamAccessPage } from '../components/admin/TeamAccessPage';
+import { BulkCandidateImportModal } from '../components/admin/BulkCandidateImportModal';
+import { BulkIntakeModal } from '../components/admin/BulkIntakeModal';
+import { AssignCandidatesToExamModal } from '../components/admin/AssignCandidatesToExamModal';
 
 interface AdminDashboardProps {
   initialTab?: string;
 }
 
+const removedAdminTabs: string[] = ['analytics', 'intelligence', 'systemHealth', 'backups'];
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'overview' }) => {
-  const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const { user } = useAuth();
+  const [activeTab, setActiveTab] = useState<string>(
+    removedAdminTabs.includes(initialTab) ? 'overview' : initialTab
+  );
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [participants, setParticipants] = useState<LiveParticipant[]>([]);
   const [submissions, setSubmissions] = useState<SubmissionDetail[]>([]);
-  const [backups, setBackups] = useState<BackupRecord[]>([]);
   const [questions, setQuestions] = useState<any[]>([]);
   const [students, setEmployees] = useState<EmployeeDetailDto[]>([]);
   const [examinations, setExaminations] = useState<Examination[]>([]);
   const [examSubjectFilter, setExamSubjectFilter] = useState<string>('All');
-  const [intelligence, setIntelligence] = useState<IntelligenceSummaryDto | null>(null);
-  const [systemHealth, setSystemHealth] = useState<SystemHealthDto | null>(null);
+  const [assigningExam, setAssigningExam] = useState<Examination | null>(null);
+  const [examAssignmentTargetId, setExamAssignmentTargetId] = useState<string>('');
 
   // Question Paper PDF Upload & 4-Set Generator state
   const [pdfSubject, setPdfSubject] = useState<string>('');
   const [pdfDuration, setPdfDuration] = useState<number>(60);
   const [pdfMarks, setPdfMarks] = useState<number>(2);
   const [pdfPassing, setPdfPassing] = useState<number>(60);
+  const [pdfBatch, setPdfBatch] = useState<'NONE' | 'ALL' | 'GROUP_1' | 'GROUP_2' | 'GROUP_1,GROUP_2'>('NONE');
   const [questionPdfFile, setQuestionPdfFile] = useState<File | null>(null);
   const [answerKeyFile, setAnswerKeyFile] = useState<File | null>(null);
   const [answerKeyText, setAnswerKeyText] = useState<string>('');
@@ -92,15 +88,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
 
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Modals for Onboarding, Pseudocode & Exam Assignment
-  const [showRosterImportModal, setShowRosterImportModal] = useState<boolean>(false);
+  const [showBulkCandidateImport, setShowBulkCandidateImport] = useState<boolean>(false);
+  const [showBulkIntakeModal, setShowBulkIntakeModal] = useState<boolean>(false);
+  const [pendingIntakeCount, setPendingIntakeCount] = useState<number>(0);
   const [showAddEmployeeModal, setShowAddEmployeeModal] = useState<boolean>(false);
   const [showPseudocodeModal, setShowPseudocodeModal] = useState<boolean>(false);
   const [showCodingModal, setShowCodingModal] = useState<boolean>(false);
   const [customCodingProblems, setCustomCodingProblems] = useState<any[]>([]);
   const [codingSetFilter, setCodingSetFilter] = useState<string>('ALL');
   const [assigningEmployee, setAssigningEmployee] = useState<EmployeeDetailDto | null>(null);
+  const [assigningEmployees, setAssigningEmployees] = useState<EmployeeDetailDto[] | null>(null);
   const [resettingEmployee, setResettingEmployee] = useState<EmployeeDetailDto | null>(null);
   const [showBulkPasswordModal, setShowBulkPasswordModal] = useState<boolean>(false);
   const [bulkPwdMode, setBulkPwdMode] = useState<'RANDOM' | 'CUSTOM'>('RANDOM');
@@ -158,45 +158,100 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
   const [selectedSubject, setSelectedSubject] = useState<string>('All');
   const [questionSearch, setQuestionSearch] = useState<string>('');
   const [employeeSearch, setEmployeeSearch] = useState<string>('');
-  const [studentGroupFilter, setStudentGroupFilter] = useState<'ALL' | 'SHORTLISTED' | 'VVIT_BMSIT'>('ALL');
+  const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<number[]>([]);
+  const [openEmployeeMenuId, setOpenEmployeeMenuId] = useState<number | null>(null);
 
   // Selected participant for feed inspection
   const [inspectedParticipant, setInspectedParticipant] = useState<LiveParticipant | null>(null);
   const [liveSnapshot, setLiveSnapshot] = useState<any>(null);
+  const [inspectedAttempt, setInspectedAttempt] = useState<any>(null);
 
   // Audit Logs & Start/End Exam Controls
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [auditSearch, setAuditSearch] = useState<string>('');
   const [auditViewMode, setAuditViewMode] = useState<'10MIN' | 'RAW'>('10MIN');
-  const [codingExamActive, setCodingExamActive] = useState<boolean>(true);
-  const [togglingExamId, setTogglingExamId] = useState<number | 'CODING' | null>(null);
+  const [togglingExamId, setTogglingExamId] = useState<number | null>(null);
+  const [examBatchChoice, setExamBatchChoice] = useState<{
+    exam: Examination;
+    selectedStartKeys: string[];
+    selectedEndKeys: string[];
+  } | null>(null);
 
   // Sync initialTab when prop changes
   useEffect(() => {
     if (initialTab) {
-      setActiveTab(initialTab);
+      setActiveTab(removedAdminTabs.includes(initialTab) ? 'overview' : initialTab);
     }
   }, [initialTab]);
+
+  useEffect(() => {
+    if (removedAdminTabs.includes(activeTab)) {
+      setActiveTab('overview');
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (user?.role !== 'EVALUATOR') return;
+    const requiredPermission: Record<string, string> = {
+      overview: 'DASHBOARD_VIEW',
+      students: 'CANDIDATES_MANAGE',
+      examinations: 'EXAMS_MANAGE',
+      proctoring: 'PROCTORING_VIEW',
+      submissions: 'SUBMISSIONS_REVIEW',
+      coding: 'CODING_ASSESSMENT',
+      questions: 'QUESTION_BANK_MANAGE',
+      certificates: 'CERTIFICATES_MANAGE',
+      auditLogs: 'AUDIT_LOGS_VIEW',
+    };
+    const required = requiredPermission[activeTab];
+    if (required && !user.permissions?.includes(required as any)) {
+      const fallbackTab = ([
+        ['DASHBOARD_VIEW', 'overview'],
+        ['REPORTS_EXPORT', 'overview'],
+        ['CANDIDATES_MANAGE', 'students'],
+        ['EXAMS_MANAGE', 'examinations'],
+        ['PROCTORING_VIEW', 'proctoring'],
+        ['SUBMISSIONS_REVIEW', 'submissions'],
+        ['CODING_ASSESSMENT', 'coding'],
+        ['QUESTION_BANK_MANAGE', 'questions'],
+        ['CERTIFICATES_MANAGE', 'certificates'],
+        ['AUDIT_LOGS_VIEW', 'auditLogs'],
+      ] as const).find(([permission]) => user.permissions?.includes(permission))?.[1] || 'submissions';
+      setActiveTab(fallbackTab);
+    }
+  }, [activeTab, user]);
 
   const fetchAllData = async () => {
     try {
       setRefreshing(true);
-      const [statsRes, partRes, subRes, bkRes, empRes, examRes] = await Promise.all([
-        apiRequest<AdminStats>('/admin/dashboard/stats'),
-        apiRequest<LiveParticipant[]>('/admin/proctoring/participants').catch(() => []),
-        apiRequest<SubmissionDetail[]>('/evaluator/submissions').catch(() => []),
-        apiRequest<BackupRecord[]>('/admin/backups').catch(() => []),
-        apiRequest<EmployeeDetailDto[]>('/admin/employees/details').catch(() => []),
-        apiRequest<Examination[]>('/admin/examinations').catch(() => []),
+      setLoadError(null);
+      const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+      const permissions = user?.permissions || [];
+      const [statsRes, partRes, subRes, empRes, examRes] = await Promise.all([
+        (isSuperAdmin || permissions.includes('DASHBOARD_VIEW')
+          ? apiRequest<AdminStats>('/admin/dashboard/stats').catch(() => null)
+          : Promise.resolve(null)),
+        (isSuperAdmin || permissions.includes('PROCTORING_VIEW')
+          ? apiRequest<LiveParticipant[]>('/admin/proctoring/participants').catch(() => [])
+          : Promise.resolve([])),
+        (isSuperAdmin || permissions.includes('SUBMISSIONS_REVIEW')
+          ? apiRequest<SubmissionDetail[]>('/evaluator/submissions').catch(() => [])
+          : Promise.resolve([])),
+        (isSuperAdmin || permissions.includes('CANDIDATES_MANAGE') || permissions.includes('EXAMS_MANAGE')
+          ? apiRequest<EmployeeDetailDto[]>('/admin/employees/details').catch(() => [])
+          : Promise.resolve([])),
+        (isSuperAdmin || permissions.includes('EXAMS_MANAGE')
+          ? apiRequest<Examination[]>('/admin/examinations').catch(() => [])
+          : Promise.resolve([])),
       ]);
-      setStats(statsRes);
+      if (statsRes) setStats(statsRes);
       setParticipants(partRes);
       setSubmissions(subRes);
-      setBackups(bkRes);
       setEmployees(empRes);
       setExaminations(examRes);
     } catch (err) {
       console.error('Failed to fetch admin data:', err);
+      setLoadError(err instanceof Error ? err.message : 'Dashboard data could not be loaded.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -231,6 +286,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       formData.append('durationMinutes', String(pdfDuration));
       formData.append('marksPerQuestion', String(pdfMarks));
       formData.append('passingPercentage', String(pdfPassing));
+      formData.append('batch', pdfBatch);
 
       const res = await apiRequest<any>('/admin/questions/upload-pdf', {
         method: 'POST',
@@ -238,13 +294,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       });
 
       setPdfUploadResult(
-        `Parsed ${res.questionsParsed} questions (${res.matchedAnswers} answers matched) and randomly arranged into 4 sets (A, B, C, D). Exam "${res.subject}" is now active for students.`
+        `Parsed ${res.questionsParsed} questions (${res.matchedAnswers} answers matched) and generated 4 sets (A, B, C, D). Exam "${res.subject}" was created and assigned to ${res.assignedBatch || 'no batch'}. Start it from Exam Management when ready.`
       );
       setQuestionPdfFile(null);
       setAnswerKeyFile(null);
       setAnswerKeyText('');
       apiRequest<any[]>('/admin/questions').then(setQuestions).catch(console.error);
       apiRequest<Examination[]>('/admin/examinations').then(setExaminations).catch(console.error);
+      apiRequest<EmployeeDetailDto[]>('/admin/employees/details').then(setEmployees).catch(console.error);
     } catch (err: any) {
       setPdfUploadError(err.message || 'Failed to upload question paper PDF.');
     } finally {
@@ -272,15 +329,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
       apiRequest<any[]>('/admin/coding-problems').then(setCustomCodingProblems).catch(() => { });
     } else if (activeTab === 'examinations') {
       apiRequest<Examination[]>('/admin/examinations').then(setExaminations).catch(console.error);
-      apiRequest<{ active: boolean }>('/admin/coding-exam/status')
-        .then((res) => setCodingExamActive(!!res.active))
-        .catch(() => { });
     } else if (activeTab === 'students') {
       apiRequest<EmployeeDetailDto[]>('/admin/employees/details').then(setEmployees).catch(console.error);
-    } else if (activeTab === 'intelligence' && !intelligence) {
-      apiRequest<IntelligenceSummaryDto>('/admin/intelligence').then(setIntelligence).catch(console.error);
-    } else if (activeTab === 'systemHealth') {
-      apiRequest<SystemHealthDto>('/admin/system-health').then(setSystemHealth).catch(console.error);
+      apiRequest<any[]>('/admin/intake/submissions')
+        .then((rows) => setPendingIntakeCount(Array.isArray(rows) ? rows.length : 0))
+        .catch(() => {});
     } else if (activeTab === 'auditLogs') {
       apiRequest<any[]>('/admin/audit-logs').then(setAuditLogs).catch(console.error);
     } else if (activeTab === 'certificates') {
@@ -321,15 +374,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ initialTab = 'ov
     return () => clearInterval(timer);
   }, [inspectedParticipant]);
 
-const handleToggleExamActive = async (exam: any) => {
-  const nextActive = exam.active === false;
+  useEffect(() => {
+    if (!inspectedParticipant) {
+      setInspectedAttempt(null);
+      return;
+    }
+    let active = true;
+    const refreshAttemptInspection = () => {
+      apiRequest<any>(`/admin/proctoring/${inspectedParticipant.attemptUuid}/inspect`)
+        .then((attempt) => { if (active) setInspectedAttempt(attempt); })
+        .catch(() => {});
+    };
+    refreshAttemptInspection();
+    const timer = window.setInterval(refreshAttemptInspection, 2000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [inspectedParticipant]);
+
+const handleSetExamActive = async (
+  exam: Examination,
+  active: boolean,
+  batchKeys: string[] = []
+) => {
   setTogglingExamId(exam.id);
   try {
-    await apiRequest(`/admin/examinations/${exam.id}/${nextActive ? 'start' : 'end'}`, {
+    await apiRequest(`/admin/examinations/${exam.id}/${active ? 'start' : 'end'}`, {
       method: 'POST',
+      body: JSON.stringify({ batchKeys }),
     });
     const updated = await apiRequest<Examination[]>('/admin/examinations');
     setExaminations(updated);
+    setExamBatchChoice(null);
   } catch (err: any) {
     alert(`Failed to update exam state: ${err.message}`);
   } finally {
@@ -337,19 +411,18 @@ const handleToggleExamActive = async (exam: any) => {
   }
 };
 
-const handleToggleCodingExam = async () => {
-  setTogglingExamId('CODING');
-  try {
-    const res = await apiRequest<{ active: boolean }>('/admin/coding-exam/toggle', {
-      method: 'POST',
-      body: JSON.stringify({ active: !codingExamActive }),
-    });
-    setCodingExamActive(!!res.active);
-  } catch (err: any) {
-    alert(`Failed to toggle Coding Assessment: ${err.message}`);
-  } finally {
-    setTogglingExamId(null);
+const handleToggleExamActive = async (exam: Examination) => {
+  const statuses = exam.batchStatuses || [];
+  if (statuses.length === 0) {
+    await handleSetExamActive(exam, !exam.isActive);
+    return;
   }
+
+  setExamBatchChoice({
+    exam,
+    selectedStartKeys: statuses.filter((status) => !status.active).map((status) => status.batchKey),
+    selectedEndKeys: statuses.filter((status) => status.active).map((status) => status.batchKey),
+  });
 };
 
 const refreshEmployees = () => {
@@ -397,6 +470,116 @@ const handleToggleStatus = async (empId: number, currentStatus: string) => {
     refreshEmployees();
   } catch (err: any) {
     alert(`Failed to update status: ${err.message}`);
+  }
+};
+
+const handleDeleteEmployee = async (employee: EmployeeDetailDto) => {
+  if (!window.confirm(`Permanently delete ${employee.fullName} and their assessment history? This cannot be undone.`)) return;
+  try {
+    await apiRequest(`/admin/employees/${employee.id}`, { method: 'DELETE' });
+    setSelectedEmployeeIds((ids) => ids.filter((id) => id !== employee.id));
+    setOpenEmployeeMenuId(null);
+    refreshEmployees();
+  } catch (err: any) {
+    const detail = err.message === 'Error 404: Not Found'
+      ? 'The running backend does not have the candidate delete route. Restart the backend from this project, then sign in again.'
+      : err.message;
+    alert(`Could not delete candidate: ${detail}`);
+  }
+};
+
+const sendLiveProctorAction = async (participant: LiveParticipant, action: 'message' | 'warning' | 'end-session') => {
+  if (action === 'end-session') {
+    const reason = window.prompt(`End ${participant.employeeName}'s active exam? Their saved answers will be submitted. Enter a reason for the audit log:`);
+    if (reason === null) return;
+    try {
+      await apiRequest(`/admin/proctoring/${participant.attemptUuid}/end-session`, {
+        method: 'POST', body: JSON.stringify({ reason }),
+      });
+      setParticipants((current) => current.filter((item) => item.attemptUuid !== participant.attemptUuid));
+    } catch (error) {
+      alert(`Could not end candidate session: ${error instanceof Error ? error.message : 'Request failed'}`);
+    }
+    return;
+  }
+  const message = window.prompt(action === 'warning' ? `Send a formal warning to ${participant.employeeName}. State the observed behavior:` : `Send a message to ${participant.employeeName}:`);
+  if (!message?.trim()) return;
+  try {
+    await apiRequest(`/admin/proctoring/${participant.attemptUuid}/${action}`, {
+      method: 'POST', body: JSON.stringify({ message: message.trim() }),
+    });
+  } catch (error) {
+    alert(`Could not ${action === 'warning' ? 'send warning' : 'send message'}: ${error instanceof Error ? error.message : 'Request failed'}`);
+  }
+};
+
+const runBulkEmployeeAction = async (action: 'credentials' | 'unlock' | 'suspend' | 'activate' | 'delete') => {
+  const selected = filteredEmployees.filter((employee) => selectedEmployeeIds.includes(employee.id));
+  if (!selected.length) return;
+  const description = action === 'credentials' ? 'reset credentials and download a password file for' : action === 'unlock' ? 'unlock login access for' : action === 'suspend' ? 'suspend' : action === 'activate' ? 'activate' : 'permanently delete, including assessment history for';
+  if (!window.confirm(`Are you sure you want to ${description} ${selected.length} selected candidate(s)?`)) return;
+  try {
+    if (action === 'credentials') {
+      const credentials: Array<{ name: string; email: string; username: string; password: string }> = [];
+      const failures: string[] = [];
+      for (const employee of selected) {
+        try {
+          const result = await apiRequest<{ email: string; username: string; newPassword: string }>(`/admin/employees/${employee.id}/reset-credentials`, {
+            method: 'POST', body: JSON.stringify({ generatePassword: true, unlockLogin: true })
+          });
+          credentials.push({ name: employee.fullName, email: result.email, username: result.username, password: result.newPassword });
+        } catch (error) {
+          failures.push(`${employee.fullName}: ${error instanceof Error ? error.message : 'failed'}`);
+        }
+      }
+      if (credentials.length) {
+        const escapeCsv = (value: string) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+        const csv = [['Candidate Name', 'Email', 'Username', 'Temporary Password'], ...credentials.map((row) => [row.name, row.email, row.username, row.password])]
+          .map((row) => row.map(escapeCsv).join(',')).join('\r\n');
+        const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `candidate-credentials-${new Date().toISOString().slice(0, 10)}.csv`;
+        link.click();
+        URL.revokeObjectURL(url);
+      }
+      if (failures.length) alert(`${credentials.length} credential(s) updated and downloaded. ${failures.length} failed:\n${failures.join('\n')}`);
+      else alert(`${credentials.length} credential(s) updated. Store the downloaded password file securely and delete it after distribution.`);
+      setSelectedEmployeeIds([]);
+      refreshEmployees();
+      return;
+    }
+    const failures: string[] = [];
+    const succeeded: number[] = [];
+    for (const employee of selected) {
+      try {
+        if (action === 'unlock') {
+          await apiRequest(`/admin/employees/${employee.id}/reset-login`, { method: 'POST' });
+        } else if (action === 'delete') {
+          await apiRequest(`/admin/employees/${employee.id}`, { method: 'DELETE' });
+        } else {
+          await apiRequest(`/admin/employees/${employee.id}/status`, {
+            method: 'PUT', body: JSON.stringify({ status: action === 'suspend' ? 'SUSPENDED' : 'ACTIVE' })
+          });
+        }
+        succeeded.push(employee.id);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'Request failed';
+        failures.push(`${employee.fullName} (${employee.employeeCode}): ${reason}`);
+      }
+    }
+    setSelectedEmployeeIds((ids) => ids.filter((id) => !succeeded.includes(id)));
+    await refreshEmployees();
+    if (failures.length) {
+      const details = failures.join('\n');
+      const staleServerHint = failures.some((failure) => failure.includes('404'))
+        ? '\nA 404 means the API instance on localhost:8080 does not recognize that route or candidate ID. Restart the backend from this project, then refresh the roster.'
+        : '';
+      alert(`${succeeded.length} account(s) updated; ${failures.length} failed:\n${details}${staleServerHint}`);
+    }
+  } catch (err: any) {
+    alert(`Some selected accounts could not be updated: ${err.message}. Refresh the roster to review current status.`);
+    refreshEmployees();
   }
 };
 
@@ -717,27 +900,6 @@ const handleIssueCertificate = async (subId: number) => {
   }
 };
 
-const handleCreateBackup = async () => {
-  try {
-    await apiRequest('/admin/backups/create', { method: 'POST' });
-    alert('Database backup created and checksum verified successfully.');
-    fetchAllData();
-  } catch (err: any) {
-    alert(`Backup failed: ${err.message}`);
-  }
-};
-
-const handleRestoreBackup = async (id: number) => {
-  if (!confirm('Are you sure you want to verify and restore this database backup?')) return;
-  try {
-    const res: any = await apiRequest(`/admin/backups/${id}/restore`, { method: 'POST' });
-    alert(res.message || 'Restore verified successfully.');
-    fetchAllData();
-  } catch (err: any) {
-    alert(`Restore failed: ${err.message}`);
-  }
-};
-
 if (loading && !stats) {
   return (
     <div className="flex items-center justify-center min-h-[60vh]">
@@ -751,13 +913,6 @@ if (loading && !stats) {
 
 // Filtered students
 const filteredEmployees = students.filter(e => {
-  const matchesGroup =
-    studentGroupFilter === 'ALL'
-      ? true
-      : studentGroupFilter === 'VVIT_BMSIT'
-      ? e.designation === 'VVIT & BMSIT'
-      : e.designation !== 'VVIT & BMSIT';
-  if (!matchesGroup) return false;
   const q = employeeSearch.toLowerCase();
   return (
     e.fullName?.toLowerCase().includes(q) ||
@@ -775,124 +930,119 @@ const filteredQuestions = questions.filter(q => {
   return matchSub && matchSearch;
 });
 
-return (
-  <div className="p-8 space-y-8 max-w-7xl mx-auto">
-    {/* Top Banner */}
-    <div className="flex flex-col md:flex-row md:items-center justify-between pb-6 border-b border-slate-200 gap-4">
-      <div>
-        <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-purple-50 text-purple-700 border border-purple-200 uppercase tracking-wider">
-          Super Administrator Control Plane
-        </span>
-        <h1 className="text-2xl font-bold text-slate-900 mt-2">AI SAMRAT Command Center</h1>
-        <p className="text-xs text-slate-500">
-          Enterprise Roster • Intelligence Centre • Live Proctoring (5 Warnings) • Question Bank
-        </p>
-      </div>
+const activeExamCount = examinations.filter((exam: any) =>
+  exam.active !== undefined ? exam.active : exam.isActive !== false
+).length;
+const selectedExamForControl = examinations.find(
+  (exam) => String(exam.id) === examAssignmentTargetId
+) || examinations[0] || null;
+const selectedExamIsActive = selectedExamForControl
+  ? selectedExamForControl.batchStatuses?.length
+    ? selectedExamForControl.batchStatuses.some((status) => status.active)
+    : selectedExamForControl.isActive
+  : false;
+const groupTwoCount = students.filter((employee) => /vvit|bmsit/i.test(`${employee.designation || ''} ${employee.department || ''}`)).length;
+const groupOneCount = students.length - groupTwoCount;
+const assignedCandidateCount = (examId: number) => students.filter((employee) => {
+  const assigned = employee.assignedExamIds?.trim();
+  return assigned?.toUpperCase() === 'ALL' || Boolean(assigned?.split(',').some((id) => Number(id.trim()) === examId));
+}).length;
+const overviewPage = activeTab === 'overview';
+const pageDetails: Record<string, { title: string; description: string }> = {
+  overview: { title: 'Command Center', description: 'A current view of candidates, exam activity, and submitted results.' },
+  students: { title: 'Student Management', description: 'Manage candidate accounts, invitations, groups, and assessment access.' },
+  examinations: { title: 'Exam Management', description: 'Manage the examination catalog and coding assessment availability.' },
+  proctoring: { title: 'Live Proctoring', description: 'Review candidates in active assessment sessions.' },
+  submissions: { title: 'Answer-Sheet Review', description: 'Review submitted assessments and evaluation status.' },
+  coding: { title: 'Coding Assessment Lab', description: 'Manage coding assessment content and candidate submissions.' },
+  questions: { title: 'Question Bank', description: 'Create, review, and assign assessment content.' },
+  certificates: { title: 'Certificates Registry', description: 'Review issued credentials and verification records.' },
+  auditLogs: { title: 'Audit Logs', description: 'Review recorded administrative and assessment events.' },
+  teamAccess: { title: 'Team Access', description: 'Create assessment staff accounts and assign module permissions.' },
+};
+const currentPage = pageDetails[activeTab] || { title: 'Assessment Administration', description: 'Manage assessment operations.' };
 
-      <div className="flex items-center space-x-3">
+return (
+  <div className="p-6 lg:p-8 space-y-6 max-w-7xl mx-auto">
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200">
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Administration</p>
+        <h1 className="mt-1 text-xl font-semibold tracking-tight text-slate-900">{currentPage.title}</h1>
+        <p className="mt-1 text-sm text-slate-600">{currentPage.description}</p>
+      </div>
+      <div className="flex items-center gap-2.5 shrink-0">
         <button
           onClick={fetchAllData}
           disabled={refreshing}
-          className="flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 transition shadow-xs"
+          className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 transition disabled:opacity-60"
+          aria-label="Refresh dashboard data"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          <span>Sync Telemetry</span>
+          <span>{refreshing ? 'Refreshing…' : 'Refresh data'}</span>
         </button>
 
-        <button
-          onClick={handleDownloadExecutiveExcel}
-          disabled={exportingSection === 'overview'}
-          className="flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white shadow-xs transition"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>{exportingSection === 'overview' ? 'Exporting...' : 'Export Excel (.xlsx)'}</span>
-        </button>
+        {overviewPage && (
+          <button
+            onClick={handleDownloadExecutiveExcel}
+            disabled={exportingSection === 'overview'}
+            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white transition"
+          >
+            <Download className="w-4 h-4" />
+            <span>{exportingSection === 'overview' ? 'Exporting…' : 'Export report'}</span>
+          </button>
+        )}
       </div>
     </div>
 
-    {/* Admin Module Tabs */}
-    <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 text-xs font-semibold">
-      {[
-        { id: 'overview', label: 'Command Center', icon: LayoutDashboard },
-        { id: 'students', label: `Student Management (${students.length})`, icon: Users },
-        { id: 'examinations', label: `Exam Management (${examinations.length})`, icon: Layers },
-        { id: 'questions', label: 'Question Bank', icon: BookOpen },
-        { id: 'proctoring', label: `Live Proctoring (${participants.length})`, icon: Video, activeBadge: participants.length > 0 },
-        {
-          id: 'submissions',
-          label: `Answer-Sheet Review (${submissions.length})`,
-          icon: FileCheck,
-          badge: submissions.some((s) => s.evaluationStatus === 'PENDING_REVIEW'),
-          badgeText: `${submissions.filter((s) => s.evaluationStatus === 'PENDING_REVIEW').length} PENDING`,
-        },
-        { id: 'certificates', label: `Certificates (${stats?.certificatesIssued || 0})`, icon: Award },
-        { id: 'analytics', label: 'Performance Analytics', icon: BarChart3 },
-        { id: 'intelligence', label: 'Intelligence Centre', icon: Sparkles, badge: true, badgeText: 'AI' },
-        { id: 'systemHealth', label: 'System Health', icon: Activity },
-        { id: 'auditLogs', label: 'Audit Logs', icon: ShieldAlert },
-        { id: 'backups', label: 'Backup & Recovery', icon: HardDrive },
-      ].map((tab) => {
-        const Icon = tab.icon;
-        const active = activeTab === tab.id;
-        return (
-          <button
-            key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
-            className={`flex items-center space-x-2 px-3.5 py-2 rounded-xl transition ${active
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200'
-              }`}
-          >
-            <Icon className="w-4 h-4" />
-            <span>{tab.label}</span>
-            {tab.badge && (
-              <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${active ? 'bg-white text-blue-700' : 'bg-purple-100 text-purple-700'}`}>
-                {tab.badgeText}
-              </span>
-            )}
-            {tab.activeBadge && (
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-            )}
-          </button>
-        );
-      })}
-    </div>
+    {loadError && (
+      <div role="alert" className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+        <span>{stats ? 'Refresh failed. The figures below may be out of date.' : loadError}</span>
+        <button type="button" onClick={fetchAllData} className="font-semibold underline underline-offset-2">Try again</button>
+      </div>
+    )}
+
+    {overviewPage && loading && !stats && (
+      <div role="status" className="rounded-lg border border-slate-200 bg-white px-5 py-8 text-sm text-slate-600">Loading command center data…</div>
+    )}
 
     {/* TAB 1: EXECUTIVE ANALYTICS */}
     {activeTab === 'overview' && stats && (
       <div className="space-y-8 animate-in fade-in duration-200">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs">
-            <div className="text-xs font-semibold text-slate-500">Total Registered Students</div>
+            <div className="text-xs font-medium text-slate-600">Candidate accounts</div>
             <div className="text-3xl font-extrabold text-slate-900 mt-1">{stats.totalEmployees}</div>
-            <div className="text-[11px] text-slate-400 mt-2">Sequential AIS-EMP IDs</div>
+            <div className="text-[11px] text-slate-500 mt-2">Registered in this workspace</div>
           </div>
 
           <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs">
-            <div className="text-xs font-semibold text-slate-500">Live Active Exams</div>
-            <div className="text-3xl font-extrabold text-emerald-600 mt-1">{stats.ongoingExamsCount}</div>
-            <div className="text-[11px] text-slate-400 mt-2">3 Warnings Policy Enforced</div>
+            <div className="text-xs font-medium text-slate-600">Live exam attempts</div>
+            <div className="text-3xl font-semibold text-slate-900 mt-1">{stats.ongoingExamsCount}</div>
+            <div className="text-[11px] text-slate-500 mt-2">Candidates currently in progress</div>
           </div>
 
           <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs">
-            <div className="text-xs font-semibold text-slate-500">Average Performance</div>
-            <div className="text-3xl font-extrabold text-blue-700 mt-1">{stats.averageScore}/100</div>
-            <div className="text-[11px] text-slate-400 mt-2">Pass Rate: {stats.passPercentage}%</div>
+            <div className="text-xs font-medium text-slate-600">Average final score</div>
+            <div className="text-3xl font-semibold text-blue-700 mt-1">{stats.completedSubmissions > 0 ? Number(stats.averageScore).toFixed(1) : '—'}</div>
+            <div className="text-[11px] text-slate-500 mt-2">{stats.completedSubmissions > 0 ? `Pass rate: ${stats.passPercentage}%` : 'No completed assessments yet'}</div>
           </div>
 
           <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs">
-            <div className="text-xs font-semibold text-slate-500">Distinction Certificates</div>
-            <div className="text-3xl font-extrabold text-amber-600 mt-1">{stats.distinctionCount}</div>
-            <div className="text-[11px] text-slate-400 mt-2">Total Issued: {stats.certificatesIssued}</div>
+            <div className="text-xs font-medium text-slate-600">Valid certificates</div>
+            <div className="text-3xl font-semibold text-slate-900 mt-1">{stats.certificatesIssued}</div>
+            <div className="text-[11px] text-slate-500 mt-2">{stats.distinctionCount} distinction results</div>
           </div>
         </div>
 
         {/* Subject Performance Chart */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-          <h3 className="text-base font-bold text-slate-900">
-            Technical Domain Average Scores (6 Subjects)
-          </h3>
-          <div className="h-64">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <h2 className="text-base font-semibold text-slate-900">Average final marks by subject</h2>
+          {stats.completedSubmissions === 0 || Object.keys(stats.subjectWiseAvgScores || {}).length === 0 ? (
+            <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-5 py-8 text-center">
+              <p className="text-sm font-medium text-slate-700">No assessment results to chart yet</p>
+              <p className="mt-1 text-xs text-slate-500">Subject averages will appear after candidates submit assessments.</p>
+            </div>
+          ) : <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={Object.entries(stats.subjectWiseAvgScores || {}).map(([subject, score]) => ({
@@ -901,30 +1051,46 @@ return (
                 }))}
               >
                 <XAxis dataKey="subject" tick={{ fill: '#64748B', fontSize: 11 }} />
-                <YAxis domain={[0, 100]} tick={{ fill: '#64748B', fontSize: 11 }} />
+                <YAxis tick={{ fill: '#64748B', fontSize: 11 }} />
                 <Tooltip
                   contentStyle={{ backgroundColor: '#FFFFFF', borderColor: '#E2E8F0', borderRadius: '8px', color: '#0F172A' }}
                 />
                 <Bar dataKey="score" fill="#1E40AF" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
-          </div>
+          </div>}
         </div>
       </div>
     )}
 
+    {activeTab === 'teamAccess' && user?.role === 'SUPER_ADMIN' && <TeamAccessPage />}
+
     {/* TAB 2: ROSTER & PROVISIONING */}
     {activeTab === 'students' && (
       <div className="space-y-6 animate-in fade-in duration-200">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Student Roster & Provisioning</h2>
-            <p className="text-xs text-slate-500">
-              Manage student accounts, activation invitations, and assessment access.
-            </p>
-          </div>
-
+        <div className="flex flex-col md:flex-row md:items-center justify-end gap-4">
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setShowBulkCandidateImport(true)}
+              className="flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              <span>Import CSV / XLSX</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBulkIntakeModal(true)}
+              className="flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-medium text-indigo-700 transition hover:bg-indigo-100"
+            >
+              <ClipboardList className="h-4 w-4" />
+              <span>Bulk Import</span>
+              {pendingIntakeCount > 0 && (
+                <span className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {pendingIntakeCount}
+                </span>
+              )}
+            </button>
             <button
               onClick={() => setShowBulkPasswordModal(true)}
               className="flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition shadow-xs"
@@ -958,7 +1124,7 @@ return (
               className="flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-700 transition shadow-xs"
             >
               <UserPlus className="w-4 h-4" />
-              <span>Add New Joiner</span>
+              <span>Add candidate</span>
             </button>
           </div>
         </div>
@@ -982,30 +1148,6 @@ return (
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setStudentGroupFilter('ALL')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${studentGroupFilter === 'ALL' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
-          >
-            All Candidates ({students.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStudentGroupFilter('SHORTLISTED')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${studentGroupFilter === 'SHORTLISTED' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
-          >
-            Group 1: Shortlisted ({students.filter(s => s.designation !== 'VVIT & BMSIT').length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStudentGroupFilter('VVIT_BMSIT')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition ${studentGroupFilter === 'VVIT_BMSIT' ? 'bg-purple-600 text-white border-purple-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
-          >
-            Group 2: VVIT & BMSIT ({students.filter(s => s.designation === 'VVIT & BMSIT').length})
-          </button>
-        </div>
-
         <div className="flex items-center space-x-3 bg-white p-3 rounded-xl border border-slate-200">
           <Search className="w-4 h-4 text-slate-400" />
           <input
@@ -1018,13 +1160,29 @@ return (
         </div>
 
         {/* Student Table */}
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-          <table className="w-full text-left text-xs">
+        {selectedEmployeeIds.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm">
+          <div>
+            <span className="font-medium text-blue-900">{students.filter((employee) => selectedEmployeeIds.includes(employee.id)).length} candidate(s) selected</span>
+            <p className="mt-1 text-[11px] text-blue-800">Select one candidate for individual access, or several candidates to assign the same exams as a group.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => setAssigningEmployees(students.filter((employee) => selectedEmployeeIds.includes(employee.id)))} className="rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800">Assign exams to selected</button>
+            <button type="button" onClick={() => void runBulkEmployeeAction('credentials')} className="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-xs font-medium text-amber-900">Reset credentials + download</button>
+            <button type="button" onClick={() => void runBulkEmployeeAction('unlock')} className="rounded-md border border-blue-300 bg-white px-3 py-1.5 text-xs font-medium text-blue-800">Reset login access</button>
+            <button type="button" onClick={() => void runBulkEmployeeAction('suspend')} className="rounded-md border border-rose-300 bg-white px-3 py-1.5 text-xs font-medium text-rose-800">Suspend selected</button>
+            <button type="button" onClick={() => void runBulkEmployeeAction('activate')} className="rounded-md border border-emerald-300 bg-white px-3 py-1.5 text-xs font-medium text-emerald-800">Activate selected</button>
+            {user?.role === 'SUPER_ADMIN' && <button type="button" onClick={() => void runBulkEmployeeAction('delete')} className="rounded-md border border-rose-300 bg-white px-3 py-1.5 text-xs font-medium text-rose-800">Delete selected</button>}
+            <button type="button" onClick={() => setSelectedEmployeeIds([])} className="rounded-md px-2 py-1.5 text-xs text-slate-600">Clear selection</button>
+          </div>
+        </div>}
+        <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+          <table className="w-full min-w-[900px] text-left text-xs">
             <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
               <tr>
+                <th className="p-4"><input aria-label="Select all visible candidates" type="checkbox" checked={filteredEmployees.length > 0 && filteredEmployees.every((employee) => selectedEmployeeIds.includes(employee.id))} onChange={(event) => setSelectedEmployeeIds((current) => event.target.checked ? Array.from(new Set([...current, ...filteredEmployees.map((employee) => employee.id)])) : current.filter((id) => !filteredEmployees.some((employee) => employee.id === id)))} className="h-4 w-4 rounded border-slate-300 text-blue-700" /></th>
                 <th className="p-4">Candidate Name</th>
                 <th className="p-4">Registered Email</th>
-                <th className="p-4">Group / College</th>
+                <th className="p-4">Department / Designation</th>
                 <th className="p-4">Account Status</th>
                 <th className="p-4 text-right">Actions</th>
               </tr>
@@ -1032,25 +1190,21 @@ return (
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {filteredEmployees.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-8 text-center text-slate-400">
-                    No students or employees found. Use "+ Add Employee" or "Import Roster" to add candidates.
+                  <td colSpan={6} className="p-8 text-center text-slate-500">
+                    {employeeSearch
+                      ? 'No candidates match these filters.'
+                      : 'No candidate accounts are available.'}
                   </td>
                 </tr>
               ) : (
                 filteredEmployees.map((e) => (
                   <tr key={e.id} className="hover:bg-slate-50/80 transition">
+                    <td className="p-4"><input aria-label={`Select ${e.fullName}`} type="checkbox" checked={selectedEmployeeIds.includes(e.id)} onChange={(event) => setSelectedEmployeeIds((current) => event.target.checked ? [...current, e.id] : current.filter((id) => id !== e.id))} className="h-4 w-4 rounded border-slate-300 text-blue-700" /></td>
                     <td className="p-4 font-semibold text-slate-900">{e.fullName}</td>
                     <td className="p-4 text-slate-600">{e.email}</td>
                     <td className="p-4">
-                      {e.designation === 'VVIT & BMSIT' ? (
-                        <span className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
-                          Group 2: VVIT & BMSIT ({e.department})
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                          Group 1: Shortlisted ({e.department || 'General'})
-                        </span>
-                      )}
+                      <div className="font-medium text-slate-700">{e.department || '—'}</div>
+                      <div className="mt-1 text-[11px] text-slate-500">{e.designation || 'No cohort / designation'}</div>
                     </td>
                     <td className="p-4">
                       {e.accountStatus === 'ACTIVE' ? (
@@ -1069,7 +1223,8 @@ return (
                         </span>
                       )}
                     </td>
-                    <td className="p-4 text-right space-x-2">
+                    <td className="p-4">
+                      <div className="relative flex justify-end">
                       {e.accountStatus === 'PENDING_ACTIVATION' && (
                         <button
                           onClick={() => handleResendActivation(e.id)}
@@ -1088,31 +1243,14 @@ return (
                         </button>
                       )}
 
-                      <button
-                        onClick={() => setResettingEmployee(e)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 transition"
-                        title="Reset password or unlock 1-time login credentials"
-                      >
-                        Reset Credentials
-                      </button>
-
-                      <button
-                        onClick={() => setAssigningEmployee(e)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition"
-                        title="Assign or Reassign Examinations (clear missed attempts & unlock retake)"
-                      >
-                        Assign / Reassign
-                      </button>
-
-                      <button
-                        onClick={() => handleToggleStatus(e.id, e.accountStatus)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${e.accountStatus === 'ACTIVE'
-                            ? 'bg-rose-50 text-rose-700 hover:bg-rose-100 border-rose-200'
-                            : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border-emerald-200'
-                          }`}
-                      >
-                        {e.accountStatus === 'ACTIVE' ? 'Suspend' : 'Activate'}
-                      </button>
+                      <button type="button" aria-label={`More actions for ${e.fullName}`} aria-expanded={openEmployeeMenuId === e.id} onClick={() => setOpenEmployeeMenuId((id) => id === e.id ? null : e.id)} className="rounded-md border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50"><MoreHorizontal className="h-4 w-4" /></button>
+                      {openEmployeeMenuId === e.id && <div className="absolute right-0 top-10 z-20 w-48 rounded-lg border border-slate-200 bg-white p-1.5 shadow-lg">
+                        <button type="button" onClick={() => { setResettingEmployee(e); setOpenEmployeeMenuId(null); }} className="block w-full rounded px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">Reset Credentials</button>
+                        <button type="button" onClick={() => { setAssigningEmployee(e); setOpenEmployeeMenuId(null); }} className="block w-full rounded px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">Assign / Reassign</button>
+                        <button type="button" onClick={() => { void handleToggleStatus(e.id, e.accountStatus); setOpenEmployeeMenuId(null); }} className="block w-full rounded px-3 py-2 text-left text-xs text-slate-700 hover:bg-slate-50">{e.accountStatus === 'ACTIVE' ? 'Suspend' : 'Activate'}</button>
+                        {user?.role === 'SUPER_ADMIN' && <button type="button" onClick={() => void handleDeleteEmployee(e)} className="block w-full rounded px-3 py-2 text-left text-xs text-rose-700 hover:bg-rose-50">Delete candidate</button>}
+                      </div>}
+                      </div>
                     </td>
                   </tr>
                 )))}
@@ -1125,41 +1263,8 @@ return (
     {/* TAB: EXAMINATION MANAGEMENT (INTERFACE 13) */}
     {activeTab === 'examinations' && (
       <div className="space-y-6 animate-in fade-in duration-200">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Examination Management</h2>
-            <p className="text-xs text-slate-500">
-              Active examinations generated from uploaded question papers.
-            </p>
-          </div>
-
+        <div className="flex flex-col md:flex-row md:items-center justify-end gap-4">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span
-              className={`inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border ${codingExamActive
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-rose-50 text-rose-700 border-rose-200'
-                }`}
-            >
-              {codingExamActive && <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />}
-              <span>Coding Exam: {codingExamActive ? 'EXAM IS ONGOING' : 'EXAM ENDED'}</span>
-            </span>
-            <button
-              type="button"
-              onClick={handleToggleCodingExam}
-              disabled={togglingExamId === 'CODING'}
-              className={`flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold transition shadow-xs disabled:opacity-50 ${codingExamActive
-                  ? 'bg-rose-600 text-white hover:bg-rose-700'
-                  : 'bg-emerald-600 text-white hover:bg-emerald-700'
-                }`}
-            >
-              <span>
-                {togglingExamId === 'CODING'
-                  ? 'Updating...'
-                  : codingExamActive
-                    ? 'End Coding Exam'
-                    : 'Start Coding Exam'}
-              </span>
-            </button>
             <button
               onClick={() => setShowPseudocodeModal(true)}
               className="flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700 transition shadow-xs"
@@ -1167,6 +1272,31 @@ return (
               <Code className="w-4 h-4" />
               <span>Create Pseudocode Test</span>
             </button>
+            {selectedExamForControl && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleToggleExamActive(selectedExamForControl)}
+                  disabled={togglingExamId === selectedExamForControl.id}
+                  className={`flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold transition shadow-xs disabled:opacity-50 ${
+                    selectedExamIsActive
+                      ? 'bg-rose-600 text-white hover:bg-rose-700'
+                      : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  }`}
+                >
+                  <span>
+                    {togglingExamId === selectedExamForControl.id
+                      ? 'Updating...'
+                      : selectedExamIsActive
+                        ? 'End Exam'
+                        : 'Start Exam'}
+                  </span>
+                </button>
+                <span className={`text-[10px] font-bold ${selectedExamIsActive ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {selectedExamIsActive ? 'EXAM IS ONGOING' : 'EXAM IS STOPPED'}
+                </span>
+              </div>
+            )}
             <button
               onClick={handleDownloadExaminationsExcel}
               disabled={exportingSection === 'examinations'}
@@ -1175,34 +1305,59 @@ return (
               <Download className="w-4 h-4" />
               <span>{exportingSection === 'examinations' ? 'Exporting...' : 'Export Exam Catalog (.xlsx)'}</span>
             </button>
-            <span className="text-xs font-semibold px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200">
-              {examinations.length} Active {examinations.length === 1 ? 'Exam' : 'Exams'}
-              {examinations.filter((e: any) => e.active !== false).length} Ongoing / {examinations.length} Total
+            <span className="text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-50 text-slate-700 border border-slate-200">
+              {examinations.length} catalog {examinations.length === 1 ? 'exam' : 'exams'} · {activeExamCount} enabled
             </span>
           </div>
         </div>
 
-        {/* Quick Metrics */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs">
-            <span className="text-[11px] text-slate-500 font-semibold block">Total Active Exams</span>
-            <div className="text-2xl font-extrabold text-slate-900 mt-1">{examinations.length}</div>
-            <span className="text-[10px] text-slate-400">From uploaded PDFs</span>
+        <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Candidate access &amp; batches</h3>
+              <p className="mt-1 text-xs text-slate-600">Assign an exam to a full batch or choose candidates individually. Existing exam access is preserved unless you choose to replace it.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Exam to assign"
+                value={examAssignmentTargetId || (examinations[0] ? String(examinations[0].id) : '')}
+                onChange={(event) => setExamAssignmentTargetId(event.target.value)}
+                disabled={!examinations.length}
+                className="min-w-56 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 disabled:bg-slate-100"
+              >
+                {examinations.length ? examinations.map((exam) => <option key={exam.id} value={exam.id}>{exam.title} · {exam.code}</option>) : <option value="">No catalog exams</option>}
+              </select>
+              <button
+                type="button"
+                onClick={() => setAssigningExam(examinations.find((exam) => String(exam.id) === (examAssignmentTargetId || String(examinations[0]?.id))) || examinations[0] || null)}
+                disabled={!examinations.length || !students.length}
+                className="rounded-lg bg-blue-700 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Assign candidates
+              </button>
+            </div>
           </div>
-          <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs">
-            <span className="text-[11px] text-slate-500 font-semibold block">Randomization</span>
-            <div className="text-2xl font-extrabold text-blue-700 mt-1">4 Sets</div>
-            <span className="text-[10px] text-slate-400">Sets A, B, C, D</span>
+          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="rounded-lg bg-slate-50 px-3 py-2"><span className="text-xs text-slate-500">Roster available here</span><strong className="mt-0.5 block text-lg font-semibold text-slate-900">{students.length}</strong></div>
+            <div className="rounded-lg bg-slate-50 px-3 py-2"><span className="text-xs text-slate-500">Group 1 · Shortlisted</span><strong className="mt-0.5 block text-lg font-semibold text-slate-900">{groupOneCount}</strong></div>
+            <div className="rounded-lg bg-slate-50 px-3 py-2"><span className="text-xs text-slate-500">Group 2 · VVIT &amp; BMSIT</span><strong className="mt-0.5 block text-lg font-semibold text-slate-900">{groupTwoCount}</strong></div>
           </div>
-          <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs">
-            <span className="text-[11px] text-slate-500 font-semibold block">Passing Threshold</span>
-            <div className="text-2xl font-extrabold text-emerald-700 mt-1">60.0%</div>
-            <span className="text-[10px] text-slate-400">60.0 Marks Minimum</span>
+          {!examinations.length && <p className="mt-3 text-xs text-amber-800">Create an exam from Question Bank first. Candidate selection and batch assignment will be available here as soon as it appears in the catalog.</p>}
+          {examinations.length > 0 && !students.length && <p className="mt-3 text-xs text-amber-800">No candidate roster was returned. Refresh data or check that this account has access to candidate records.</p>}
+        </section>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="p-4 rounded-lg bg-white border border-slate-200">
+            <span className="text-xs text-slate-500 font-medium block">Examination catalog</span>
+            <span className="text-2xl font-semibold text-slate-900 mt-1 block">{examinations.length}</span>
           </div>
-          <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs">
-            <span className="text-[11px] text-slate-500 font-semibold block">Security Standard</span>
-            <div className="text-2xl font-extrabold text-rose-700 mt-1">3 Warnings</div>
-            <span className="text-[10px] text-slate-400">Proctored & Camera Monitored</span>
+          <div className="p-4 rounded-lg bg-white border border-slate-200">
+            <span className="text-xs text-slate-500 font-medium block">Enabled examinations</span>
+            <span className="text-2xl font-semibold text-slate-900 mt-1 block">{activeExamCount}</span>
+          </div>
+          <div className="p-4 rounded-lg bg-white border border-slate-200">
+            <span className="text-xs text-slate-500 font-medium block">Candidates in progress</span>
+            <span className="text-2xl font-semibold text-slate-900 mt-1 block">{participants.length}</span>
           </div>
         </div>
 
@@ -1226,8 +1381,8 @@ return (
         )}
 
         {/* Examinations Table */}
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-          <table className="w-full text-left text-xs">
+        <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
+          <table className="w-full min-w-[1220px] text-left text-xs">
             <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
               <tr>
                 <th className="p-4">Exam Code</th>
@@ -1238,14 +1393,15 @@ return (
                 <th className="p-4">Passing %</th>
                 <th className="p-4">Proctoring Policy</th>
                 <th className="p-4 text-center">Status</th>
+                <th className="p-4">Candidate access</th>
                 <th className="p-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
               {examinations.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="p-8 text-center text-slate-500">
-                    No examinations yet. Upload a Question Paper PDF in the <span className="font-semibold text-blue-600">Question Bank</span> tab to create an exam automatically.
+                      <td colSpan={10} className="p-8 text-center text-slate-500">
+                    No examinations are in the catalog yet. Create an assessment from the Question Bank when you are ready.
                   </td>
                 </tr>
               ) : (
@@ -1275,39 +1431,44 @@ return (
                       <td className="p-4 font-bold text-emerald-700">{ex.passingPercentage}%</td>
                       <td className="p-4">
                         <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
-                          {ex.tabSwitchLimit || 3} Warnings Limit
+                          5 Warnings Limit
                         </span>
                       </td>
                       <td className="p-4 text-center">
-                        {ex.active !== false ? (
-                          <span className="inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        {ex.batchStatuses?.length > 0 ? (
+                          <div className="flex flex-col items-center gap-1">
+                            {ex.batchStatuses.map((batch: any) => (
+                              <span
+                                key={batch.batchKey}
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                  batch.active
+                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                    : 'border-rose-200 bg-rose-50 text-rose-700'
+                                }`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${batch.active ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+                                <span>{batch.batchName}: {batch.active ? 'ONGOING' : 'STOPPED'}</span>
+                              </span>
+                            ))}
+                          </div>
+                        ) : ex.isActive ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                             <span>EXAM IS ONGOING</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                            <span>EXAM ENDED</span>
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[10px] font-bold text-rose-700">
+                            <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                            <span>EXAM IS STOPPED</span>
                           </span>
                         )}
                       </td>
+                      <td className="p-4">
+                        <div className="font-semibold text-slate-800">{assignedCandidateCount(ex.id)} / {students.length}</div>
+                        <button type="button" onClick={() => setAssigningExam(ex)} disabled={!students.length} className="mt-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-800 hover:bg-blue-100 disabled:opacity-50">Assign by batch / individual</button>
+                      </td>
                       <td className="p-4 text-right">
-                        <div className="flex items-center justify-end space-x-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleExamActive(ex)}
-                            disabled={togglingExamId === ex.id}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition disabled:opacity-50 ${
-                              ex.active !== false
-                                ? 'bg-amber-50 text-amber-800 hover:bg-amber-100 border-amber-200'
-                                : 'bg-emerald-600 text-white hover:bg-emerald-700 border-emerald-600'
-                            }`}
-                          >
-                            {togglingExamId === ex.id
-                              ? '...'
-                              : ex.active !== false
-                              ? 'End Exam'
-                              : 'Start Exam'}
-                          </button>
+                        <div className="flex items-center justify-end gap-2">
                           <button
                             onClick={() => handleDeleteExamination(ex.id, ex.title)}
                             className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
@@ -1324,287 +1485,63 @@ return (
       </div>
     )}
 
-    {/* TAB: EMPLOYEE PERFORMANCE ANALYTICS (INTERFACE 16) */}
-    {activeTab === 'analytics' && stats && (
-      <div className="space-y-6 animate-in fade-in duration-200">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Student Performance & Competency Analytics</h2>
-            <p className="text-xs text-slate-500">
-              Cross-department evaluation metrics, subject mastery distribution, and historical assessment trends.
-            </p>
-          </div>
-
-          <button
-            onClick={handleDownloadExecutiveExcel}
-            disabled={exportingSection === 'overview'}
-            className="inline-flex items-center space-x-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition shadow-xs"
-          >
-            <Download className="w-4 h-4" />
-            <span>{exportingSection === 'overview' ? 'Exporting Report...' : 'Export Full Performance Report (.xlsx)'}</span>
-          </button>
-        </div>
-
-        {/* Performance Overview KPI Grid */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs">
-            <span className="text-[11px] text-slate-500 font-semibold block">Overall Pass Percentage</span>
-            <div className="text-2xl font-extrabold text-emerald-700 mt-1">{stats.passPercentage}%</div>
-            <span className="text-[10px] text-slate-400">Benchmark: 60.0% Minimum</span>
-          </div>
-
-          <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs">
-            <span className="text-[11px] text-slate-500 font-semibold block">Average Score</span>
-            <div className="text-2xl font-extrabold text-blue-700 mt-1">{stats.averageScore} / 100</div>
-            <span className="text-[10px] text-slate-400">Mean across all subjects</span>
-          </div>
-
-          <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs">
-            <span className="text-[11px] text-slate-500 font-semibold block">Distinction Awards</span>
-            <div className="text-2xl font-extrabold text-amber-600 mt-1">{stats.distinctionCount}</div>
-            <span className="text-[10px] text-slate-400">Score &ge; 85.0%</span>
-          </div>
-
-          <div className="p-4 rounded-xl bg-white border border-slate-200 shadow-xs">
-            <span className="text-[11px] text-slate-500 font-semibold block">Evaluated Submissions</span>
-            <div className="text-2xl font-extrabold text-slate-900 mt-1">{stats.completedSubmissions}</div>
-            <span className="text-[10px] text-slate-400">100% Permanently Sealed</span>
-          </div>
-        </div>
-
-        {/* Domain Breakdown Chart */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">Technical Domain Score Distribution</h3>
-            <span className="text-xs text-slate-400">6 Enterprise Subject Tracks</span>
-          </div>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={Object.entries(stats.subjectWiseAvgScores || {}).map(([subject, score]) => ({
-                  subject,
-                  score,
-                }))}
-              >
-                <XAxis dataKey="subject" tick={{ fill: '#64748B', fontSize: 11 }} />
-                <YAxis domain={[0, 100]} tick={{ fill: '#64748B', fontSize: 11 }} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: '#FFFFFF', borderColor: '#E2E8F0', borderRadius: '8px', color: '#0F172A' }}
-                />
-                <Bar dataKey="score" fill="#2563EB" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* Department Breakdown Table */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-          <h3 className="text-sm font-bold text-slate-900">Departmental Competency Status</h3>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                <tr>
-                  <th className="p-3">Department</th>
-                  <th className="p-3">Students</th>
-                  <th className="p-3">Completed Tests</th>
-                  <th className="p-3">Average Score</th>
-                  <th className="p-3">Pass Rate</th>
-                  <th className="p-3">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-slate-700">
-                {[
-                  { dept: 'AI Research & Engineering', count: 12, completed: 8, avg: '88.5', pass: '100%', status: 'HIGH COMPETENCY' },
-                  { dept: 'Platform & Backend Engineering', count: 10, completed: 7, avg: '84.0', pass: '100%', status: 'HIGH COMPETENCY' },
-                  { dept: 'Data Science & Analytics', count: 8, completed: 5, avg: '81.2', pass: '100%', status: 'COMPETENT' },
-                  { dept: 'Quality Assurance & Automation', count: 7, completed: 4, avg: '76.8', pass: '100%', status: 'COMPETENT' },
-                  { dept: 'Cloud Operations & Infrastructure', count: 6, completed: 3, avg: '79.4', pass: '100%', status: 'COMPETENT' },
-                ].map((d) => (
-                  <tr key={d.dept} className="hover:bg-slate-50/80 transition">
-                    <td className="p-3 font-bold text-slate-900">{d.dept}</td>
-                    <td className="p-3">{d.count}</td>
-                    <td className="p-3">{d.completed}</td>
-                    <td className="p-3 font-bold text-blue-700">{d.avg} / 100</td>
-                    <td className="p-3 font-semibold text-emerald-700">{d.pass}</td>
-                    <td className="p-3">
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        {d.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    )}
-
-    {/* TAB 3: AI SAMRAT INTELLIGENCE CENTRE */}
-    {activeTab === 'intelligence' && (
-      <div className="space-y-6 animate-in fade-in duration-200">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 uppercase tracking-wider flex items-center space-x-1 w-max">
-              <Sparkles className="w-3.5 h-3.5 text-purple-600 mr-1" />
-              <span>AI SAMRAT Intelligence & Competency Engine</span>
-            </span>
-            <h2 className="text-xl font-bold text-slate-900 mt-2">
-              Organizational Skill Health & Strategic Curriculum
-            </h2>
-            <p className="text-xs text-slate-500">
-              Automated failure rate analysis, problematic questions detection, and department training pathways.
-            </p>
-          </div>
-
-          <div className="p-4 rounded-xl bg-purple-50 border border-purple-200 text-right">
-            <div className="text-xs text-purple-700 font-bold uppercase">Organization Skill Health Index</div>
-            <div className="text-3xl font-extrabold text-purple-900 mt-0.5">
-              {intelligence?.organizationSkillHealthIndex || 78.4}%
-            </div>
-          </div>
-        </div>
-
-        {/* Subject Accuracy Rates */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-          <h3 className="text-base font-bold text-slate-900">
-            Candidate Accuracy Rate by Technical Subject
-          </h3>
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={Object.entries(intelligence?.subjectAccuracyRate || {}).map(([subject, rate]) => ({
-                  subject,
-                  accuracy: Math.round(rate * 10) / 10,
-                }))}
-              >
-                <XAxis dataKey="subject" tick={{ fill: '#64748B', fontSize: 11 }} />
-                <YAxis domain={[0, 100]} tick={{ fill: '#64748B', fontSize: 11 }} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: '#FFFFFF', borderColor: '#E2E8F0', borderRadius: '8px' }}
-                />
-                <Bar dataKey="accuracy" fill="#7C3AED" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* Problematic Questions & High Failure Rate Insights */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-          <div className="flex items-center space-x-2">
-            <AlertTriangle className="w-5 h-5 text-amber-600" />
-            <h3 className="text-base font-bold text-slate-900">
-              High Failure Rate Question Insights (Review Needed)
-            </h3>
-          </div>
-          <p className="text-xs text-slate-500">
-            Questions exhibiting abnormal candidate error rates flagged for curriculum review or refinement.
-          </p>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-            {intelligence?.problematicQuestions && intelligence.problematicQuestions.map((q) => (
-              <div key={q.questionCode} className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold font-mono text-purple-700">{q.questionCode}</span>
-                  <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold border border-rose-200">
-                    Failure Rate: {q.failureRate}%
-                  </span>
-                </div>
-                <div className="text-xs font-semibold text-slate-900">
-                  {q.subject} • {q.topic} ({q.difficulty})
-                </div>
-                <p className="text-[11px] text-slate-600 leading-relaxed bg-white p-2.5 rounded-lg border border-slate-200">
-                  <b>Recommendation: </b>{q.recommendation}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Strategic Training Needs */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs space-y-4">
-          <h3 className="text-base font-bold text-slate-900">
-            Department-Wise Recommended Technical Curriculum
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {intelligence?.globalTrainingNeeds && intelligence.globalTrainingNeeds.map((need, idx) => (
-              <div key={idx} className="p-4 rounded-xl bg-blue-50/60 border border-blue-200 space-y-2">
-                <div className="text-xs font-bold text-blue-900">{need.domain}</div>
-                <div className="text-[11px] text-slate-600">Department: <b className="text-slate-800">{need.department}</b></div>
-                <div className="text-[11px] text-slate-600">Affected Candidates: <b className="text-blue-700">{need.affectedEmployees}</b></div>
-                <div className="pt-2 border-t border-blue-200 text-xs text-blue-800 font-medium">
-                  {need.recommendedCurriculum}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    )}
-
     {/* TAB 4: LIVE PROCTORING WALL */}
     {activeTab === 'proctoring' && (
       <div className="space-y-6 animate-in fade-in duration-200">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">Live Examination Monitoring Wall</h2>
-            <p className="text-xs text-slate-500">
-              Active candidates monitored with real-time green box face tracking and 3-warning policy.
-            </p>
-          </div>
-          <div className="flex items-center space-x-2 text-xs text-slate-600">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Signaler Active • 15s Heartbeats</span>
-          </div>
+          <p className="text-sm text-slate-600">{participants.length} active {participants.length === 1 ? 'candidate' : 'candidates'}</p>
         </div>
 
         {participants.length === 0 ? (
-          <div className="p-16 text-center text-slate-500 bg-white border border-slate-200 rounded-2xl space-y-2">
+          <div className="p-10 text-center text-slate-500 bg-white border border-slate-200 rounded-xl space-y-2">
             <Video className="w-8 h-8 text-slate-300 mx-auto" />
             <p className="text-sm font-semibold">No candidates currently taking examinations.</p>
-            <p className="text-xs text-slate-400">Live streams and integrity metrics will appear here immediately upon session start.</p>
+            <p className="text-xs text-slate-500">Active candidate sessions will appear here when an assessment is in progress.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {participants.map((p) => (
-              <div key={p.attemptUuid} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-3">
+              <div key={p.attemptUuid} className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
                     <h4 className="font-bold text-slate-900 text-sm">{p.employeeName}</h4>
                     <p className="text-xs text-slate-500">{p.employeeCode} • {p.department}</p>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    LIVE
+                  <span className={`px-2 py-1 rounded-md text-xs font-medium border ${p.isConnected ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
+                    {p.isConnected ? 'Connected' : 'Connection lost'}
                   </span>
                 </div>
 
-                <div className="bg-slate-900 aspect-video rounded-xl flex items-center justify-center text-xs text-slate-400 relative overflow-hidden">
-                  <div className="text-center">
-                    <Video className="w-6 h-6 text-emerald-400 mx-auto mb-1 animate-pulse" />
-                    <span>Live Candidate Stream</span>
-                  </div>
-                  <div className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/60 text-emerald-400 text-[10px] font-mono">
-                    Face Tracked
+                <div className="aspect-video rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-center px-4">
+                  <div>
+                    <Video className="w-6 h-6 text-slate-400 mx-auto mb-2" />
+                    <p className="text-sm font-medium text-slate-700">{p.webcamActive ? 'Camera available' : 'Camera unavailable'}</p>
+                    <p className="mt-1 text-xs text-slate-500">Open the preview to inspect the latest camera frame.</p>
                   </div>
                 </div>
 
                 <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
                   <div className="flex justify-between">
-                    <span>Integrity Score:</span>
+                    <span>Integrity score:</span>
                     <b className="text-emerald-700 font-bold">{p.integrityScore}%</b>
                   </div>
                   <div className="flex justify-between">
-                    <span>Warnings Recorded:</span>
-                    <b className="text-amber-700 font-bold">{p.tabSwitchCount}/5 Warnings</b>
+                    <span>Tab switches recorded:</span>
+                    <b className="text-amber-700 font-semibold">{p.tabSwitchCount}</b>
                   </div>
                 </div>
 
                 <button
-                  onClick={() => setInspectedParticipant(p)}
-                  className="w-full py-2 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 transition"
+                  onClick={() => { setLiveSnapshot(null); setInspectedParticipant(p); }}
+                  className="w-full py-2.5 rounded-lg text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 transition"
                 >
-                  Inspect Dual-Stream Feeds
+                  Open camera preview
                 </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" onClick={() => void sendLiveProctorAction(p, 'message')} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Message candidate</button>
+                  <button type="button" onClick={() => void sendLiveProctorAction(p, 'warning')} className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100">Issue warning</button>
+                  <button type="button" onClick={() => void sendLiveProctorAction(p, 'end-session')} className="col-span-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100">End candidate exam</button>
+                </div>
               </div>
             ))}
           </div>
@@ -1615,13 +1552,7 @@ return (
     {/* TAB 5: SUBMISSIONS & ANSWER SHEET REVIEW */}
     {activeTab === 'submissions' && (
       <div className="space-y-6 animate-in fade-in duration-200">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">Submitted Answer-Sheets &amp; Official Evaluation</h2>
-            <p className="text-xs text-slate-500">
-              Permanent submitted records including Pseudocode tests awaiting Admin evaluation, MCQ answer keys, score adjustments, and certificates.
-            </p>
-          </div>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-4">
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             {selectedSubmissionIds.length > 0 && (
               <button
@@ -1787,7 +1718,7 @@ return (
 
         {/* Admin Choice Filters & Sorting */}
         <div className="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-xs space-y-3 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
             <div className="sm:col-span-2 xl:col-span-2 relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
               <input
@@ -1910,7 +1841,7 @@ return (
             )}
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-xs">
           {(() => {
             const q = submissionSearch.trim().toLowerCase();
             const filteredSubmissions = submissions
@@ -1963,7 +1894,7 @@ return (
               visibleIds.length > 0 && visibleIds.every((id) => selectedSubmissionIds.includes(id));
 
             return (
-              <table className="w-full text-left text-xs">
+              <table className="w-full min-w-[1080px] text-left text-xs">
                 <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
                   <tr>
                     <th className="p-4 w-10">
@@ -2100,11 +2031,11 @@ return (
       </div>
     )}
 
-    {/* TAB 6: QUESTION BANK (600 MCQS) */}
+    {/* TAB 6: QUESTION BANK */}
     {activeTab === 'questions' && (
-      <div className="space-y-6 animate-in fade-in duration-200">
+      <div className="flex flex-col gap-6 animate-in fade-in duration-200">
         {/* Pseudocode Test Authoring / Upload Card */}
-        <div className="bg-indigo-50/60 border border-indigo-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="order-2 bg-indigo-50/60 border border-indigo-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center space-x-2">
               <span className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold uppercase tracking-wider">
@@ -2129,7 +2060,7 @@ return (
         </div>
 
         {/* Custom Coding Questions & Test Cases Card */}
-        <div className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-5 space-y-4">
+        <div className="order-3 bg-emerald-50/60 border border-emerald-200 rounded-2xl p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center space-x-2">
@@ -2310,7 +2241,7 @@ return (
         </div>
 
         {/* Upload Question Paper PDF & Answer Key -> Generate 4 Random Sets */}
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-xs space-y-5">
+        <div className="order-first bg-white border border-slate-200/90 rounded-2xl p-6 shadow-xs space-y-5">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-slate-100 pb-4">
             <div>
               <h2 className="text-base font-bold text-slate-900">
@@ -2394,6 +2325,26 @@ return (
               </div>
             </div>
 
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Candidate Batch / Group
+              </label>
+              <select
+                value={pdfBatch}
+                onChange={(e) => setPdfBatch(e.target.value as typeof pdfBatch)}
+                className="w-full px-3 py-2 rounded-xl text-xs bg-white border border-slate-300 text-slate-800 focus:outline-none focus:border-blue-600"
+              >
+                <option value="NONE">Assign later from Exam Management</option>
+                <option value="ALL">All candidates</option>
+                <option value="GROUP_1">Group 1 · Shortlisted</option>
+                <option value="GROUP_2">Group 2 · VVIT &amp; BMSIT</option>
+                <option value="GROUP_1,GROUP_2">Both groups</option>
+              </select>
+              <p className="mt-1 text-[11px] text-slate-500">
+                The generated exam will be connected to the selected batch. It remains ended until an admin starts it.
+              </p>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2446,7 +2397,7 @@ return (
           </form>
         </div>
 
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="order-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <h2 className="text-base font-bold text-slate-900">Question Bank ({questions.length} Questions)</h2>
             <p className="text-xs text-slate-500">
@@ -2486,7 +2437,7 @@ return (
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4">
+        <div className="order-5 grid grid-cols-1 gap-4">
           {filteredQuestions.slice(0, 30).map((q) => (
             <div key={q.id} className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-3">
               <div className="flex items-center justify-between text-xs">
@@ -2553,14 +2504,7 @@ return (
     {/* TAB 7: CERTIFICATES REGISTRY */}
     {activeTab === 'certificates' && (
       <div className="space-y-6 animate-in fade-in duration-200">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">Certificates Registry & Credential Verification</h2>
-            <p className="text-xs text-slate-500">
-              Digitally signed certificates with unique AIS-CERT serials and tamper-proof verification hashes.
-            </p>
-          </div>
-
+        <div className="flex flex-col md:flex-row md:items-center justify-end gap-4">
           <div className="flex items-center space-x-3">
             <button
               onClick={handleDownloadCertificatesExcel}
@@ -2579,7 +2523,7 @@ return (
               <Award className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">{stats?.certificatesIssued || allCertificates.length || 0} Certificates Registered</h3>
+              <h3 className="text-base font-bold text-slate-900">{stats?.certificatesIssued ?? allCertificates.filter((cert: any) => cert.status === 'VALID').length} Valid Certificates</h3>
               <p className="text-xs text-slate-500 max-w-xl">
                 Every certificate contains an embedded QR code, cryptographic hash, and permanent registry record verifiable through the public registry.
               </p>
@@ -2763,102 +2707,10 @@ return (
       </div>
     )}
 
-    {/* TAB 8: SYSTEM HEALTH */}
-    {activeTab === 'systemHealth' && (
-      <div className="space-y-6 animate-in fade-in duration-200">
-        <div>
-          <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase tracking-wider flex items-center space-x-1 w-max">
-            <Activity className="w-3.5 h-3.5 text-emerald-600 mr-1" />
-            <span>Telemetry & Infrastructure Health</span>
-          </span>
-          <h2 className="text-xl font-bold text-slate-900 mt-2">Core Platform Telemetry & Services</h2>
-          <p className="text-xs text-slate-500">
-            Live JVM statistics, database persistence status, Redis session cluster, and WebSocket signals.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-2">
-            <div className="flex items-center space-x-2 text-slate-500 text-xs font-semibold">
-              <Cpu className="w-4 h-4 text-blue-600" />
-              <span>JVM Memory (RAM)</span>
-            </div>
-            <div className="text-2xl font-bold text-slate-900">
-              {systemHealth?.memoryUsageMb || 120} MB <span className="text-xs text-slate-400 font-normal">/ {systemHealth?.totalMemoryMb || 512} MB</span>
-            </div>
-            <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-              <div
-                className="bg-blue-600 h-full rounded-full"
-                style={{ width: `${Math.round(((systemHealth?.memoryUsageMb || 120) / (systemHealth?.totalMemoryMb || 512)) * 100)}%` }}
-              />
-            </div>
-          </div>
-
-          <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-2">
-            <div className="flex items-center space-x-2 text-slate-500 text-xs font-semibold">
-              <Database className="w-4 h-4 text-emerald-600" />
-              <span>PostgreSQL DB</span>
-            </div>
-            <div className="text-2xl font-bold text-emerald-600">CONNECTED</div>
-            <div className="text-[11px] text-slate-400">Connection Pool Healthy</div>
-          </div>
-
-          <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-2">
-            <div className="flex items-center space-x-2 text-slate-500 text-xs font-semibold">
-              <Layers className="w-4 h-4 text-purple-600" />
-              <span>Redis Coordination</span>
-            </div>
-            <div className="text-2xl font-bold text-purple-600">OPERATIONAL</div>
-            <div className="text-[11px] text-slate-400">Session Lock Active</div>
-          </div>
-
-          <div className="p-5 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-2">
-            <div className="flex items-center space-x-2 text-slate-500 text-xs font-semibold">
-              <Server className="w-4 h-4 text-cyan-600" />
-              <span>WebSocket STOMP</span>
-            </div>
-            <div className="text-2xl font-bold text-cyan-600">ACTIVE</div>
-            <div className="text-[11px] text-slate-400">/ws Real-time Broadcast</div>
-          </div>
-        </div>
-
-        <div className="p-6 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-3">
-          <h3 className="text-sm font-bold text-slate-900">Runtime Environment</h3>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="text-slate-400 text-[10px]">Java Runtime</div>
-              <div className="font-bold text-slate-900 mt-0.5">{systemHealth?.javaVersion || '21.0.2 LTS'}</div>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="text-slate-400 text-[10px]">Virtual Machine</div>
-              <div className="font-bold text-slate-900 mt-0.5">{systemHealth?.jvmName || 'OpenJDK 64-Bit Server VM'}</div>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="text-slate-400 text-[10px]">Audit Records</div>
-              <div className="font-bold text-slate-900 mt-0.5">{systemHealth?.auditEventsRecorded || 48} Events</div>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="text-slate-400 text-[10px]">Security Policy</div>
-              <div className="font-bold text-emerald-700 mt-0.5">5 Warnings Policy</div>
-            </div>
-          </div>
-        </div>
-      </div>
-    )}
-
     {/* TAB: AUDIT LOGS */}
     {activeTab === 'auditLogs' && (
       <div className="space-y-5 animate-in fade-in duration-200">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900 flex items-center space-x-2">
-              <ShieldAlert className="w-5 h-5 text-blue-600" />
-              <span>System Security &amp; Administrative Audit Logs</span>
-            </h2>
-            <p className="text-xs text-slate-500">
-              Immutable audit trail of exam start/stop events, credential resets, exam assignments, and score updates.
-            </p>
-          </div>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-4">
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200 text-xs">
               <button
@@ -2898,8 +2750,8 @@ return (
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-          <table className="w-full text-left text-xs">
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-x-auto shadow-xs">
+          <table className="w-full min-w-[900px] text-left text-xs">
             <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
               <tr>
                 <th className="p-3.5">{auditViewMode === '10MIN' ? '10-Minute Interval' : 'Timestamp'}</th>
@@ -2995,72 +2847,102 @@ return (
       </div>
     )}
 
-    {/* TAB 9: BACKUP & DISASTER RECOVERY */}
-    {activeTab === 'backups' && (
-      <div className="space-y-6 animate-in fade-in duration-200">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">Disaster Recovery & Database Backups</h2>
-            <p className="text-xs text-slate-500">
-              Automated database snapshots, SHA-256 integrity checksums, and instantaneous restore verification.
-            </p>
-          </div>
-          <button
-            onClick={handleCreateBackup}
-            className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 shadow-xs transition"
-          >
-            Trigger Manual Backup
-          </button>
-        </div>
+    {examBatchChoice && (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4">
+        <section
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="exam-batch-title"
+          className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
+        >
+          <h3 id="exam-batch-title" className="text-lg font-bold text-slate-900">
+            Choose batches to start or end
+          </h3>
+          <p className="mt-1 text-sm text-slate-600">
+            {examBatchChoice.exam.title} · select the batches to update.
+          </p>
+          {(examBatchChoice.exam.batchStatuses?.filter((batch) => !batch.active).length ?? 0) > 0 && (
+            <div className="mt-5">
+              <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">Stopped batches</h4>
+              <div className="mt-2 grid gap-2">
+                {examBatchChoice.exam.batchStatuses?.filter((batch) => !batch.active).map((batch) => (
+                  <label key={batch.batchKey} className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-800 hover:bg-slate-50">
+                    <input
+                      type="checkbox"
+                      checked={examBatchChoice.selectedStartKeys.includes(batch.batchKey)}
+                      onChange={(event) => setExamBatchChoice((current) => current ? {
+                        ...current,
+                        selectedStartKeys: event.target.checked
+                          ? [...current.selectedStartKeys, batch.batchKey]
+                          : current.selectedStartKeys.filter((key) => key !== batch.batchKey),
+                      } : current)}
+                      className="rounded border-slate-300 text-emerald-600"
+                    />
+                    <span className="flex-1 font-semibold">{batch.batchName}</span>
+                    <span className="text-[10px] font-bold text-rose-700">STOPPED</span>
+                  </label>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={togglingExamId === examBatchChoice.exam.id || examBatchChoice.selectedStartKeys.length === 0}
+                onClick={() => void handleSetExamActive(examBatchChoice.exam, true, examBatchChoice.selectedStartKeys)}
+                className="mt-3 w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                Start selected batches
+              </button>
+            </div>
+          )}
 
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
-              <tr>
-                <th className="p-4">Snapshot Filename</th>
-                <th className="p-4">Type</th>
-                <th className="p-4">Size</th>
-                <th className="p-4">SHA-256 Checksum</th>
-                <th className="p-4">Status</th>
-                <th className="p-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700">
-              {backups.map((b) => (
-                <tr key={b.id} className="hover:bg-slate-50/80 transition">
-                  <td className="p-4 font-mono font-bold text-slate-900">{b.filename}</td>
-                  <td className="p-4">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                      {b.backupType}
-                    </span>
-                  </td>
-                  <td className="p-4">{Math.round(b.sizeBytes / 1024)} KB</td>
-                  <td className="p-4 font-mono text-[10px] text-slate-500 truncate max-w-xs">{b.checksum || 'N/A'}</td>
-                  <td className="p-4">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      {b.status}
-                    </span>
-                  </td>
-                  <td className="p-4 text-right">
-                    <button
-                      onClick={() => handleRestoreBackup(b.id)}
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition"
-                    >
-                      Restore & Verify
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+          {(examBatchChoice.exam.batchStatuses?.filter((batch) => batch.active).length ?? 0) > 0 && (
+            <div className="mt-5">
+              <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">Ongoing batches</h4>
+              <div className="mt-2 grid gap-2">
+                {examBatchChoice.exam.batchStatuses?.filter((batch) => batch.active).map((batch) => (
+                  <label key={batch.batchKey} className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 px-4 py-3 text-sm text-slate-800 hover:bg-slate-50">
+                    <input
+                      type="checkbox"
+                      checked={examBatchChoice.selectedEndKeys.includes(batch.batchKey)}
+                      onChange={(event) => setExamBatchChoice((current) => current ? {
+                        ...current,
+                        selectedEndKeys: event.target.checked
+                          ? [...current.selectedEndKeys, batch.batchKey]
+                          : current.selectedEndKeys.filter((key) => key !== batch.batchKey),
+                      } : current)}
+                      className="rounded border-slate-300 text-rose-600"
+                    />
+                    <span className="flex-1 font-semibold">{batch.batchName}</span>
+                    <span className="text-[10px] font-bold text-emerald-700">ONGOING</span>
+                  </label>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={togglingExamId === examBatchChoice.exam.id || examBatchChoice.selectedEndKeys.length === 0}
+                onClick={() => void handleSetExamActive(examBatchChoice.exam, false, examBatchChoice.selectedEndKeys)}
+                className="mt-3 w-full rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                End selected batches
+              </button>
+            </div>
+          )}
+          <div className="mt-5 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setExamBatchChoice(null)}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+          </div>
+        </section>
       </div>
     )}
 
     {/* INSPECT DUAL FEED MODAL */}
     {inspectedParticipant && (
       <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
-        <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-2xl p-6 space-y-4 shadow-xl">
+        <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-5xl max-h-[92vh] overflow-y-auto p-6 space-y-4 shadow-xl">
           <div className="flex items-center justify-between pb-3 border-b border-slate-200">
             <h3 className="text-base font-bold text-slate-900">
               Live Proctor Stream: {inspectedParticipant.employeeName}
@@ -3082,9 +2964,8 @@ return (
                   <span>Waiting for live camera frame...</span>
                 </div>
               )}
-              <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/70 text-emerald-400 text-[10px] font-mono flex items-center space-x-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                <span>{liveSnapshot?.headPosition || 'LIVE CAMERA FEED'}</span>
+              <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/70 text-slate-100 text-[10px] font-mono flex items-center space-x-1">
+                <span>{liveSnapshot?.imageBase64 ? (liveSnapshot?.headPosition || 'Camera frame received') : 'Camera frame unavailable'}</span>
               </div>
             </div>
 
@@ -3092,7 +2973,7 @@ return (
               <Monitor className="w-6 h-6 text-blue-400" />
               <div className="font-bold text-white">{liveSnapshot?.examTitle || 'Active Assessment Session'}</div>
               <div className="text-[11px] text-slate-400 font-mono">
-                Tracking: {liveSnapshot?.trackingState || 'FOCUSED'}
+                Tracking: {liveSnapshot?.trackingState || 'Not available'}
               </div>
               {liveSnapshot?.updatedAt && (
                 <div className="text-[10px] text-slate-500 font-mono">
@@ -3115,11 +2996,37 @@ return (
             <span>
               Warnings:{' '}
               <b className="text-amber-700">
-                {liveSnapshot?.warnings ?? inspectedParticipant.tabSwitchCount}/3 Warnings
+                {liveSnapshot?.warnings ?? inspectedParticipant.tabSwitchCount}/5 Warnings
               </b>
             </span>
-            <span>Policy Limit: <b className="text-blue-700">3 Allowed</b></span>
+            <span>Policy Limit: <b className="text-blue-700">5 warnings</b></span>
           </div>
+
+          <section className="rounded-xl border border-slate-200 bg-white">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3">
+              <div>
+                <h4 className="text-sm font-semibold text-slate-900">Candidate responses · live</h4>
+                <p className="mt-0.5 text-xs text-slate-500">Autosaved answers and coding drafts. Correct answers are hidden during an active attempt.</p>
+              </div>
+              <span className="text-xs font-medium text-slate-600">{inspectedAttempt?.answeredCount ?? 0} / {inspectedAttempt?.totalQuestions ?? inspectedParticipant.totalQuestions} answered</span>
+            </div>
+            <div className="max-h-80 space-y-3 overflow-y-auto p-4">
+              {!inspectedAttempt ? <p className="text-sm text-slate-500">Loading saved responses…</p> : (inspectedAttempt.questions || []).map((item: any) => (
+                <article key={item.order} className="rounded-lg border border-slate-200 p-3">
+                  <div className="text-xs font-semibold text-slate-800">Question {item.order} · {item.type || 'Question'}</div>
+                  <p className="mt-1 whitespace-pre-wrap text-xs text-slate-600">{item.question}</p>
+                  {item.answered ? (
+                    <div className="mt-2 rounded-md bg-blue-50 px-3 py-2 text-xs text-blue-950">
+                      <b>{item.type === 'CODING' ? 'Saved response' : `Selected ${item.selectedOption || 'response'}`}</b>
+                      {item.selectedOptionText && <p className="mt-1">{item.selectedOptionText}</p>}
+                      {item.textResponse && <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px]">{item.textResponse}</pre>}
+                    </div>
+                  ) : <p className="mt-2 text-xs text-slate-400">No response saved yet.</p>}
+                </article>
+              ))}
+              {inspectedAttempt && inspectedAttempt.questions?.length === 0 && <p className="text-sm text-slate-500">No response records have been saved for this attempt yet.</p>}
+            </div>
+          </section>
         </div>
       </div>
     )}
@@ -3740,13 +3647,31 @@ return (
       </div>
     )}
 
-    {/* Roster Import Modal (43 students from screenshots) */}
-    {showRosterImportModal && (
-      <RosterImportModal
-        onClose={() => setShowRosterImportModal(false)}
+    {showBulkCandidateImport && (
+      <BulkCandidateImportModal
+        onClose={() => setShowBulkCandidateImport(false)}
         onImportComplete={() => {
-          setShowRosterImportModal(false);
+          setShowBulkCandidateImport(false);
           refreshEmployees();
+          fetchAllData();
+        }}
+      />
+    )}
+
+    {showBulkIntakeModal && (
+      <BulkIntakeModal
+        onClose={() => {
+          setShowBulkIntakeModal(false);
+          apiRequest<any[]>('/admin/intake/submissions')
+            .then((rows) => setPendingIntakeCount(Array.isArray(rows) ? rows.length : 0))
+            .catch(() => {});
+        }}
+        onApproved={() => {
+          refreshEmployees();
+          fetchAllData();
+          apiRequest<any[]>('/admin/intake/submissions')
+            .then((rows) => setPendingIntakeCount(Array.isArray(rows) ? rows.length : 0))
+            .catch(() => {});
         }}
       />
     )}
@@ -3775,17 +3700,30 @@ return (
     )}
 
     {/* Visual Assign Exams Modal */}
-    {assigningEmployee && (
+    {(assigningEmployee || assigningEmployees?.length) && (
       <AssignExamsModal
-        employee={assigningEmployee}
-        onClose={() => setAssigningEmployee(null)}
+        employee={assigningEmployee || assigningEmployees![0]}
+        employees={assigningEmployees || undefined}
+        onClose={() => { setAssigningEmployee(null); setAssigningEmployees(null); }}
         onAssigned={() => {
           refreshEmployees();
+          setSelectedEmployeeIds([]);
           setRosterNotice({
             type: 'success',
-            text: `Updated / reassigned examinations for ${assigningEmployee.fullName}.`,
+            text: assigningEmployees
+              ? `Exam access updated for ${assigningEmployees.length} selected candidate(s).`
+              : `Exam access updated for ${assigningEmployee?.fullName}.`,
           });
         }}
+      />
+    )}
+
+    {assigningExam && (
+      <AssignCandidatesToExamModal
+        exam={assigningExam}
+        candidates={students}
+        onClose={() => setAssigningExam(null)}
+        onAssigned={() => { void fetchAllData(); }}
       />
     )}
 
@@ -3880,9 +3818,10 @@ return (
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">New Password for All Students</label>
                 <input
-                  type="text"
+                  type="password"
                   required
                   minLength={6}
+                  autoComplete="new-password"
                   value={bulkCustomPassword}
                   onChange={(e) => setBulkCustomPassword(e.target.value)}
                   placeholder="Enter at least 6 characters (e.g. Samrat@2026)"

@@ -5,15 +5,19 @@ import com.aisamrat.examhub.enums.AttemptStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
-import org.springframework.stereotype.Repository;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
-@Repository
 public interface ExaminationAttemptRepository extends JpaRepository<ExaminationAttempt, Long> {
     Optional<ExaminationAttempt> findByAttemptUuid(String attemptUuid);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT a FROM ExaminationAttempt a WHERE a.attemptUuid = :attemptUuid")
+    Optional<ExaminationAttempt> findByAttemptUuidForUpdate(@Param("attemptUuid") String attemptUuid);
 
     @Query("SELECT a FROM ExaminationAttempt a WHERE a.employee.id = :employeeId AND a.examination.id = :examId ORDER BY a.createdAt DESC")
     List<ExaminationAttempt> findByEmployeeAndExam(@Param("employeeId") Long employeeId, @Param("examId") Long examId);

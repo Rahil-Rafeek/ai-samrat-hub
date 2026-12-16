@@ -22,7 +22,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -40,7 +39,6 @@ public class CertificateService {
     private final String issuerName;
     private final String directorName;
     private final String directorTitle;
-    private final SecureRandom secureRandom = new SecureRandom();
 
     public CertificateService(
             CertificateRepository certificateRepository,

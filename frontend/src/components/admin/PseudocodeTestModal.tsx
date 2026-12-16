@@ -196,7 +196,7 @@ export const PseudocodeTestModal: React.FC<PseudocodeTestModalProps> = ({ onClos
                 onChange={(e) => setProctoringMode(e.target.value as 'CALIBRATED' | 'OFF')}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-slate-900 focus:outline-none focus:border-indigo-600"
               >
-                <option value="CALIBRATED">Proctored (3 Warnings)</option>
+                <option value="CALIBRATED">Proctored (5 Warnings)</option>
                 <option value="OFF">Standard (No Webcam)</option>
               </select>
             </div>

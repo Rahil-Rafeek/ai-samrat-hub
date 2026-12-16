@@ -6,6 +6,7 @@ import com.aisamrat.examhub.entity.*;
 import com.aisamrat.examhub.enums.AttemptStatus;
 import com.aisamrat.examhub.enums.Difficulty;
 import com.aisamrat.examhub.enums.EvaluationStatus;
+import com.aisamrat.examhub.enums.IntegrityEventType;
 import com.aisamrat.examhub.enums.ProctoringMode;
 import com.aisamrat.examhub.repository.*;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -15,8 +16,11 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -86,21 +90,24 @@ public class CodeExecutionService {
         this.codingExamOpen = codingExamOpen;
     }
 
-    @Autowired(required = false)
-    private ProctoringSnapshotService proctoringSnapshotService;
-
-    @Autowired(required = false)
-    private ExaminationRepository examinationRepository;
-    @Autowired(required = false)
-    private ExaminationAttemptRepository attemptRepository;
-    @Autowired(required = false)
-    private AttemptQuestionRepository attemptQuestionRepository;
-    @Autowired(required = false)
-    private QuestionRepository questionRepository;
-    @Autowired(required = false)
-    private SubmissionRepository submissionRepository;
+    private final ProctoringSnapshotService proctoringSnapshotService;
+    private final ExaminationRepository examinationRepository;
+    private final ExaminationAttemptRepository attemptRepository;
+    private final AttemptQuestionRepository attemptQuestionRepository;
+    private final QuestionRepository questionRepository;
+    private final SubmissionRepository submissionRepository;
+    private final IntegrityEventRepository integrityEventRepository;
+    private final SimpMessagingTemplate messagingTemplate;
 
     public CodeExecutionService() {
+        this.proctoringSnapshotService = null;
+        this.examinationRepository = null;
+        this.attemptRepository = null;
+        this.attemptQuestionRepository = null;
+        this.questionRepository = null;
+        this.submissionRepository = null;
+        this.integrityEventRepository = null;
+        this.messagingTemplate = null;
         initProblemCatalog();
     }
 
@@ -109,11 +116,27 @@ public class CodeExecutionService {
             CodingProblemRepository codingProblemRepository,
             EmployeeRepository employeeRepository,
             UserRepository userRepository,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            ObjectProvider<ProctoringSnapshotService> proctoringSnapshotProvider,
+            ObjectProvider<ExaminationRepository> examinationProvider,
+            ObjectProvider<ExaminationAttemptRepository> attemptProvider,
+            ObjectProvider<AttemptQuestionRepository> attemptQuestionProvider,
+            ObjectProvider<QuestionRepository> questionProvider,
+            ObjectProvider<SubmissionRepository> submissionProvider,
+            ObjectProvider<IntegrityEventRepository> integrityEventProvider,
+            ObjectProvider<SimpMessagingTemplate> messagingTemplateProvider) {
         this.codingProblemRepository = codingProblemRepository;
         this.employeeRepository = employeeRepository;
         this.userRepository = userRepository;
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+        this.proctoringSnapshotService = proctoringSnapshotProvider.getIfAvailable();
+        this.examinationRepository = examinationProvider.getIfAvailable();
+        this.attemptRepository = attemptProvider.getIfAvailable();
+        this.attemptQuestionRepository = attemptQuestionProvider.getIfAvailable();
+        this.questionRepository = questionProvider.getIfAvailable();
+        this.submissionRepository = submissionProvider.getIfAvailable();
+        this.integrityEventRepository = integrityEventProvider.getIfAvailable();
+        this.messagingTemplate = messagingTemplateProvider.getIfAvailable();
         initProblemCatalog();
     }
 
@@ -580,7 +603,9 @@ public class CodeExecutionService {
         for (ExaminationAttempt a : existing) {
             if (a.getExamination() != null && "CODING-ASSESSMENT".equals(a.getExamination().getCode())
                     && a.getStatus() == AttemptStatus.IN_PROGRESS) {
-                return Map.of("attemptUuid", a.getAttemptUuid(), "codingExamOpen", true);
+                ensureCodingAttemptQuestions(a, problems);
+                return Map.of("attemptUuid", a.getAttemptUuid(), "codingExamOpen", true,
+                        "warningCount", a.getTabSwitchViolations(), "drafts", readCodingDrafts(a));
             }
         }
 
@@ -595,8 +620,193 @@ public class CodeExecutionService {
         attempt.setExpectedEndTime(now.plusSeconds(3600));
         attempt.setIntegrityScore(100.0);
         attempt = attemptRepository.save(attempt);
+        ensureCodingAttemptQuestions(attempt, problems);
 
-        return Map.of("attemptUuid", attempt.getAttemptUuid(), "codingExamOpen", true);
+        return Map.of("attemptUuid", attempt.getAttemptUuid(), "codingExamOpen", true, "warningCount", 0, "drafts", Map.of());
+    }
+
+    private Map<String, String> readCodingDrafts(ExaminationAttempt attempt) {
+        Map<String, String> drafts = new HashMap<>();
+        for (AttemptQuestion row : attemptQuestionRepository.findByAttemptIdOrderByDisplayOrderAsc(attempt.getId())) {
+            if (row.getTextResponse() == null || row.getTextResponse().isBlank()) continue;
+            String questionCode = row.getQuestion().getQuestionCode();
+            if (!questionCode.startsWith("CODE-")) continue;
+            String problemId = questionCode.substring("CODE-".length());
+            for (String section : row.getTextResponse().split("\\n\\n---\\n\\n")) {
+                int lineBreak = section.indexOf('\n');
+                int languageEnd = section.indexOf(" (draft, not submitted)");
+                if (!section.startsWith("Language: ") || lineBreak < 0 || languageEnd < 0 || languageEnd > lineBreak) continue;
+                String language = section.substring("Language: ".length(), languageEnd);
+                drafts.put(problemId + "::" + language, section.substring(lineBreak + 1));
+            }
+        }
+        return drafts;
+    }
+
+    private Question ensureCodingQuestion(CodingProblem problem) {
+        String code = "CODE-" + problem.id();
+        if (code.length() > 50) code = code.substring(0, 50);
+        final String questionCode = code;
+        return questionRepository.findByQuestionCode(questionCode).orElseGet(() -> {
+            Question question = new Question();
+            question.setQuestionCode(questionCode);
+            question.setSubject("Coding Assessment");
+            question.setSetName("A");
+            question.setDifficulty(mapDifficultyEnum(problem.difficulty()));
+            question.setTopic(problem.category() == null ? "Coding" : problem.category());
+            question.setQuestionText(problem.title() + "\n\n" + problem.description());
+            question.setOptionA("Input: " + problem.inputFormat());
+            question.setOptionB("Output: " + problem.outputFormat());
+            question.setOptionC("-");
+            question.setOptionD("-");
+            question.setCorrectOption("A");
+            question.setMarks(10.0);
+            question.setQuestionType("CODING");
+            return questionRepository.save(question);
+        });
+    }
+
+    private void ensureCodingAttemptQuestions(ExaminationAttempt attempt, List<CodingProblem> problems) {
+        if (attemptQuestionRepository == null || questionRepository == null || attempt.getId() == null) return;
+        List<AttemptQuestion> existing = attemptQuestionRepository.findByAttemptIdOrderByDisplayOrderAsc(attempt.getId());
+        Map<String, AttemptQuestion> existingByCode = new HashMap<>();
+        for (AttemptQuestion row : existing) existingByCode.put(row.getQuestion().getQuestionCode(), row);
+        List<AttemptQuestion> newRows = new ArrayList<>();
+        for (int i = 0; i < problems.size(); i++) {
+            CodingProblem problem = problems.get(i);
+            Question question = ensureCodingQuestion(problem);
+            AttemptQuestion row = existingByCode.get(question.getQuestionCode());
+            if (row == null) {
+                row = new AttemptQuestion();
+                row.setAttempt(attempt);
+                row.setQuestion(question);
+                row.setDisplayOrder(i + 1);
+                row.setOptionAText(problem.inputFormat() == null ? "" : problem.inputFormat());
+                row.setOptionBText(problem.outputFormat() == null ? "" : problem.outputFormat());
+                row.setOptionCText("");
+                row.setOptionDText("");
+                row.setCorrectOptionDisplay("-");
+                newRows.add(row);
+            }
+        }
+        attempt.setTotalQuestions(problems.size());
+        if (!newRows.isEmpty()) attemptQuestionRepository.saveAll(newRows);
+        attemptRepository.save(attempt);
+    }
+
+    @Transactional
+    public Map<String, Object> saveCodingDrafts(String username, String attemptUuid, Map<String, String> drafts) {
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("User not found."));
+        Employee employee = employeeRepository.findByUserId(user.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Candidate profile not found."));
+        ExaminationAttempt attempt = attemptRepository.findByAttemptUuidForUpdate(attemptUuid)
+                .orElseThrow(() -> new IllegalArgumentException("Coding attempt not found."));
+        if (!attempt.getEmployee().getId().equals(employee.getId()) || attempt.getExamination() == null
+                || !"CODING-ASSESSMENT".equalsIgnoreCase(attempt.getExamination().getCode())) {
+            throw new org.springframework.security.access.AccessDeniedException("Coding attempt does not belong to this candidate.");
+        }
+        if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
+            throw new IllegalStateException("This coding assessment is no longer active.");
+        }
+        Map<String, String> safeDrafts = drafts == null ? Map.of() : drafts;
+        if (safeDrafts.size() > 500 || safeDrafts.values().stream().filter(Objects::nonNull).anyMatch(value -> value.length() > 50000)) {
+            throw new IllegalArgumentException("Draft is too large to save. Reduce the code size and try again.");
+        }
+        List<CodingProblem> problems = getProblemsForUser(username, false);
+        if (problems.isEmpty()) problems = new ArrayList<>(problemCatalog.values());
+        ensureCodingAttemptQuestions(attempt, problems);
+        List<AttemptQuestion> rows = attemptQuestionRepository.findByAttemptIdOrderByDisplayOrderAsc(attempt.getId());
+        Map<String, AttemptQuestion> rowsByCode = new HashMap<>();
+        for (AttemptQuestion row : rows) rowsByCode.put(row.getQuestion().getQuestionCode(), row);
+        int answered = 0;
+        for (CodingProblem problem : problems) {
+            String prefix = problem.id() + "::";
+            List<String> draftsForProblem = safeDrafts.entrySet().stream()
+                    .filter(entry -> entry.getKey().startsWith(prefix) && entry.getValue() != null && !entry.getValue().isBlank())
+                    .map(entry -> "Language: " + entry.getKey().substring(prefix.length()) + " (draft, not submitted)\n" + entry.getValue())
+                    .toList();
+            String questionCode = "CODE-" + problem.id();
+            if (questionCode.length() > 50) questionCode = questionCode.substring(0, 50);
+            AttemptQuestion row = rowsByCode.get(questionCode);
+            if (row != null) {
+                row.setTextResponse(draftsForProblem.isEmpty() ? null : String.join("\n\n---\n\n", draftsForProblem));
+                row.setVisited(!draftsForProblem.isEmpty());
+                if (!draftsForProblem.isEmpty()) answered++;
+            }
+        }
+        attemptQuestionRepository.saveAll(rows);
+        attempt.setAnsweredCount(answered);
+        attemptRepository.save(attempt);
+        return Map.of("saved", true, "answeredCount", answered, "totalQuestions", problems.size());
+    }
+
+    @Transactional
+    public Map<String, Object> recordCodingViolation(String username, String attemptUuid, IntegrityEventType eventType) {
+        if (attemptRepository == null || integrityEventRepository == null || employeeRepository == null || userRepository == null) {
+            throw new IllegalStateException("Coding proctoring persistence is unavailable.");
+        }
+        if (eventType != IntegrityEventType.TAB_SWITCH && eventType != IntegrityEventType.FULLSCREEN_EXIT) {
+            throw new IllegalArgumentException("Only tab-hidden and fullscreen-exit events are counted as warnings.");
+        }
+        User user = userRepository.findByUsername(username)
+                .orElseThrow(() -> new IllegalArgumentException("User not found: " + username));
+        Employee employee = employeeRepository.findByUserId(user.getId())
+                .orElseThrow(() -> new IllegalArgumentException("Employee profile not found for: " + username));
+        ExaminationAttempt attempt = attemptRepository.findByAttemptUuidForUpdate(attemptUuid)
+                .orElseThrow(() -> new IllegalArgumentException("Coding attempt not found."));
+        if (!attempt.getEmployee().getId().equals(employee.getId())
+                || attempt.getExamination() == null
+                || !"CODING-ASSESSMENT".equalsIgnoreCase(attempt.getExamination().getCode())) {
+            throw new org.springframework.security.access.AccessDeniedException("Coding attempt does not belong to this candidate.");
+        }
+        if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
+            return Map.of("terminated", true, "isTerminated", true, "violationNumber", attempt.getTabSwitchViolations());
+        }
+
+        List<IntegrityEvent> previousEvents = integrityEventRepository.findByAttemptIdOrderByTimestampAsc(attempt.getId());
+        if (!previousEvents.isEmpty()) {
+            IntegrityEvent latest = previousEvents.get(previousEvents.size() - 1);
+            if (latest.getEventType() == eventType
+                    && java.time.Duration.between(latest.getTimestamp(), Instant.now()).toMillis() < 2500) {
+                return Map.of("ignored", true, "violationNumber", attempt.getTabSwitchViolations(), "terminated", false);
+            }
+        }
+
+        int warningNumber = attempt.getTabSwitchViolations() + 1;
+        attempt.setTabSwitchViolations(warningNumber);
+        if (eventType == IntegrityEventType.FULLSCREEN_EXIT) {
+            attempt.setFullscreenExitViolations(attempt.getFullscreenExitViolations() + 1);
+        }
+        attempt.setIntegrityScore(Math.max(0.0, attempt.getIntegrityScore() - 5.0));
+        String description = eventType == IntegrityEventType.TAB_SWITCH
+                ? "Assessment tab became hidden"
+                : "Assessment fullscreen mode was exited";
+        boolean terminated = warningNumber > 5;
+        String warningMessage = terminated
+                ? "ASSESSMENT TERMINATED: A sixth distinct tab-visibility or fullscreen event was recorded."
+                : "WARNING " + warningNumber + "/5: " + description + ".";
+        if (terminated) {
+            attempt.setStatus(AttemptStatus.TERMINATED_VIOLATION);
+            attempt.setTerminationReason(warningMessage);
+        }
+        IntegrityEvent event = integrityEventRepository.save(new IntegrityEvent(
+                attempt, eventType, warningNumber, description, null));
+        attemptRepository.save(attempt);
+        if (messagingTemplate != null) {
+            Map<String, Object> alert = new LinkedHashMap<>();
+            alert.put("attemptUuid", attempt.getAttemptUuid());
+            alert.put("employeeName", employee.getUser().getFullName());
+            alert.put("employeeCode", employee.getEmployeeCode());
+            alert.put("eventType", eventType.name());
+            alert.put("violationNumber", warningNumber);
+            alert.put("message", warningMessage);
+            alert.put("timestamp", event.getTimestamp().toString());
+            alert.put("integrityScore", attempt.getIntegrityScore());
+            alert.put("status", attempt.getStatus().name());
+            messagingTemplate.convertAndSend("/topic/proctoring/alerts", alert);
+        }
+        return Map.of("violationNumber", warningNumber, "warningMessage", warningMessage, "isTerminated", terminated);
     }
 
     /**
@@ -666,6 +876,19 @@ public class CodeExecutionService {
                     .filter(a -> requestedAttemptUuid.equals(a.getAttemptUuid()))
                     .findFirst()
                     .orElse(null);
+            if (attempt == null) throw new IllegalArgumentException("Active coding attempt was not found for this candidate. Restart the assessment and try again.");
+            if (attempt.getStatus() != AttemptStatus.IN_PROGRESS) {
+                Submission existingSubmission = submissionRepository.findByAttemptId(attempt.getId()).orElse(null);
+                if (existingSubmission != null) {
+                    return Map.of("success", true, "submissionId", existingSubmission.getId(),
+                            "totalScore", existingSubmission.getFinalScore(), "maxScore", existingSubmission.getMaxScore(),
+                            "percentage", existingSubmission.getPercentage(), "passed", Boolean.TRUE.equals(attempt.getPassed()));
+                }
+                throw new IllegalStateException("This coding attempt has already ended and cannot be submitted again.");
+            }
+        }
+        if (attempt != null) {
+            warningCount = attempt.getTabSwitchViolations();
         }
         if (attempt == null) {
             attempt = new ExaminationAttempt();
@@ -676,7 +899,7 @@ public class CodeExecutionService {
             attempt.setStartedAt(now.minusSeconds(elapsedSeconds));
             attempt.setExpectedEndTime(attempt.getStartedAt().plusSeconds(3600));
         }
-        attempt.setStatus(warningCount >= 3 ? AttemptStatus.TERMINATED_VIOLATION : AttemptStatus.SUBMITTED);
+        attempt.setStatus(warningCount > 5 ? AttemptStatus.TERMINATED_VIOLATION : AttemptStatus.SUBMITTED);
         attempt.setSubmittedAt(now);
         attempt.setDurationSecondsTaken((long) elapsedSeconds);
         attempt.setTabSwitchViolations(warningCount);
@@ -692,6 +915,12 @@ public class CodeExecutionService {
         double totalScore = 0.0;
         int answeredCount = 0;
         List<AttemptQuestion> attemptQuestions = new ArrayList<>();
+        Map<Long, AttemptQuestion> savedQuestionsById = new HashMap<>();
+        if (attempt.getId() != null) {
+            for (AttemptQuestion saved : attemptQuestionRepository.findByAttemptIdOrderByDisplayOrderAsc(attempt.getId())) {
+                savedQuestionsById.put(saved.getQuestion().getId(), saved);
+            }
+        }
 
         for (int i = 0; i < problems.size(); i++) {
             CodingProblem p = problems.get(i);
@@ -755,7 +984,7 @@ public class CodeExecutionService {
 
             totalScore += marksAwarded;
 
-            AttemptQuestion aq = new AttemptQuestion();
+            AttemptQuestion aq = savedQuestionsById.getOrDefault(question.getId(), new AttemptQuestion());
             aq.setAttempt(attempt);
             aq.setQuestion(question);
             aq.setDisplayOrder(i + 1);
