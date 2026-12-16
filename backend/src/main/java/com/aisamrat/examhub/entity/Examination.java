@@ -47,13 +47,16 @@ public class Examination {
     private Integer allowReconnectionGraceSeconds = 120;
 
     @Column(name = "tab_switch_limit", nullable = false)
-    private Integer tabSwitchLimit = 3;
+    private Integer tabSwitchLimit = 5;
 
     @Column(name = "fullscreen_exit_limit", nullable = false)
-    private Integer fullscreenExitLimit = 3;
+    private Integer fullscreenExitLimit = 5;
 
     @Column(name = "is_active", nullable = false)
     private boolean isActive = true;
+
+    @Column(name = "active_batch_ids", nullable = false, length = 100)
+    private String activeBatchIds = "";
 
     @Column(name = "exam_type", length = 30)
     private String examType = "MCQ"; // "MCQ" or "PSEUDOCODE"
@@ -110,6 +113,11 @@ public class Examination {
 
     public boolean isActive() { return isActive; }
     public void setActive(boolean active) { isActive = active; }
+
+    public String getActiveBatchIds() { return activeBatchIds; }
+    public void setActiveBatchIds(String activeBatchIds) {
+        this.activeBatchIds = activeBatchIds == null ? "" : activeBatchIds;
+    }
 
     public String getExamType() { return examType; }
     public void setExamType(String examType) { this.examType = examType; }

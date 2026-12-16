@@ -10,7 +10,6 @@ import {
   ShieldCheck,
   Download,
   AlertCircle,
-  Sparkles,
   CheckCircle2,
   Code
 } from 'lucide-react';
@@ -20,6 +19,17 @@ interface EmployeeDashboardProps {
   onStartCodingExam?: () => void;
   onViewCertificates: () => void;
   onViewSkillMatrix?: () => void;
+}
+
+interface AttemptSummary {
+  attemptUuid?: string;
+  id?: number;
+  status?: string;
+  createdAt?: string;
+  submittedAt?: string;
+  percentage?: number | null;
+  passed?: boolean | null;
+  examination?: { title?: string; subject?: string };
 }
 
 export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
@@ -32,7 +42,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
   const [examinations, setExaminations] = useState<Examination[]>([]);
   const [codingProblemsCount, setCodingProblemsCount] = useState<number>(0);
   const [certificates, setCertificates] = useState<Certificate[]>([]);
-  const [hasCompletedAttempt, setHasCompletedAttempt] = useState<boolean>(false);
+  const [attemptHistory, setAttemptHistory] = useState<AttemptSummary[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,9 +59,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         setExaminations(exams);
         setCertificates(certs);
         setCodingProblemsCount(Array.isArray(codingProblems) ? codingProblems.length : 0);
-        setHasCompletedAttempt(
-          Array.isArray(history) && history.some((a) => a.status && a.status !== 'IN_PROGRESS')
-        );
+        setAttemptHistory(Array.isArray(history) ? history : []);
       } catch (err: any) {
         setError(err.message || 'Failed to load examinations');
       } finally {
@@ -64,64 +72,48 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
   return (
     <div className="p-8 space-y-8 max-w-7xl mx-auto">
-      {/* Corporate Welcome Banner */}
-      <div className="relative rounded-2xl p-8 bg-white border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="max-w-2xl space-y-2">
-          <div className="flex items-center space-x-2">
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 uppercase tracking-wider">
-              AI SAMRAT Assessment Candidate Portal
-            </span>
-            <span className="text-xs font-mono text-slate-500 font-semibold">{user?.employeeCode}</span>
-          </div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-            Welcome back, {user?.fullName}
-          </h1>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            Department: <span className="font-semibold text-slate-800">{user?.department || 'Engineering'}</span> • 
-            Designation: <span className="font-semibold text-slate-800">{user?.designation || 'Specialist'}</span>
-          </p>
-          <p className="text-[11px] text-slate-400">
-            Examinations feature server-authoritative timer, option randomization, green-box face tracking, and proctored dual-stream verification.
-          </p>
+      <div className="rounded-xl border border-slate-200 bg-white p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
+        <div>
+          <p className="text-xs font-medium text-slate-500">Candidate portal {user?.employeeCode ? `· ${user.employeeCode}` : ''}</p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">Welcome, {user?.fullName}</h1>
+          <p className="mt-1 text-sm text-slate-600">{[user?.department, user?.designation].filter(Boolean).join(' · ')}</p>
         </div>
 
         {/* Quick Actions & Stats */}
-        <div className="flex flex-wrap md:flex-nowrap gap-3">
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center space-x-3 min-w-[140px]">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="min-w-[130px] rounded-lg border border-slate-200 bg-slate-50 p-3">
             <BookOpen className="w-5 h-5 text-blue-600 shrink-0" />
             <div>
-              <div className="text-[11px] text-slate-500 font-medium">Available Exams</div>
-              <div className="text-lg font-extrabold text-slate-900">
+              <div className="mt-2 text-xs text-slate-600">Available assessments</div>
+              <div className="text-xl font-semibold text-slate-900">
                 {examinations.length + (codingProblemsCount > 0 ? 1 : 0)}
               </div>
             </div>
           </div>
 
-          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center space-x-3 min-w-[140px]">
-            <Award className="w-5 h-5 text-amber-600 shrink-0" />
-            <div>
-              <div className="text-[11px] text-slate-500 font-medium">Certificates</div>
-              <div className="text-lg font-extrabold text-slate-900">{certificates.length}</div>
-            </div>
+          <div className="min-w-[130px] rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <Clock className="w-5 h-5 text-amber-700 shrink-0" />
+            <div className="mt-2 text-xs text-slate-600">In progress</div>
+            <div className="text-xl font-semibold text-slate-900">{attemptHistory.filter((attempt) => attempt.status === 'IN_PROGRESS').length}</div>
           </div>
 
-          {onViewSkillMatrix && (
-            <button
-              onClick={onViewSkillMatrix}
-              className="p-4 rounded-xl bg-blue-50 hover:bg-blue-100/80 border border-blue-200 text-left transition flex items-center space-x-3 min-w-[170px]"
-            >
-              <Sparkles className="w-5 h-5 text-blue-700 shrink-0" />
-              <div>
-                <div className="text-[11px] text-blue-700 font-bold uppercase tracking-wider">Skill Matrix</div>
-                <div className="text-xs font-semibold text-blue-900 flex items-center space-x-1">
-                  <span>View Passport</span>
-                  <ArrowRight className="w-3 h-3" />
-                </div>
-              </div>
-            </button>
-          )}
+          <div className="min-w-[130px] rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+            <div className="mt-2 text-xs text-slate-600">Completed</div>
+            <div className="text-xl font-semibold text-slate-900">{attemptHistory.filter((attempt) => attempt.status && attempt.status !== 'IN_PROGRESS').length}</div>
+          </div>
+
+          <div className="min-w-[130px] rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <Award className="w-5 h-5 text-amber-600 shrink-0" />
+            <div>
+              <div className="mt-2 text-xs text-slate-600">Certificates</div>
+              <div className="text-xl font-semibold text-slate-900">{certificates.length}</div>
+            </div>
+          </div>
         </div>
       </div>
+
+      {onViewSkillMatrix && <button type="button" onClick={onViewSkillMatrix} className="text-sm font-medium text-blue-700 hover:text-blue-900">View skill passport <ArrowRight className="ml-1 inline h-4 w-4" /></button>}
 
       {error && (
         <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm flex items-center space-x-2">
@@ -147,16 +139,12 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           </div>
         ) : examinations.length === 0 && codingProblemsCount === 0 ? (
           <div className="p-12 text-center text-slate-500 bg-white border border-slate-200 rounded-2xl space-y-2">
-            <CheckCircle2 className={`w-8 h-8 mx-auto ${hasCompletedAttempt ? 'text-emerald-500' : 'text-slate-300'}`} />
+            <CheckCircle2 className="w-8 h-8 mx-auto text-slate-300" />
             <p className="text-sm font-semibold text-slate-800">
-              {hasCompletedAttempt
-                ? 'Examination Completed — Only One Attempt Permitted'
-                : 'No active examinations assigned at this moment.'}
+              No active assessments are assigned at this moment.
             </p>
             <p className="text-xs text-slate-400">
-              {hasCompletedAttempt
-                ? 'You have already submitted your assigned assessment. Re-attempting or re-logging in with the same credentials is not permitted.'
-                : 'Your department administrator will assign your next technical assessment.'}
+              Your administrator will let you know when an assessment is available.
             </p>
           </div>
         ) : (
@@ -184,14 +172,14 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
 
                   <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
                     <span>Questions: <b className="text-slate-900">{codingProblemsCount}</b></span>
-                    <span>Policy: <b className="text-rose-600 font-bold">3-Warning Limit</b></span>
+                    <span>Policy: <b className="text-rose-600 font-bold">5-Warning Limit</b></span>
                   </div>
                 </div>
 
                 <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
                   <div className="text-[11px] text-emerald-700 font-medium flex items-center space-x-1">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>AI Proctored</span>
+                    <span>Proctoring enabled</span>
                   </div>
                   <button
                     onClick={onStartCodingExam}
@@ -241,7 +229,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                 <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between">
                   <div className="text-[11px] text-emerald-700 font-medium flex items-center space-x-1">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>{exam.proctoringMode === 'OFF' ? 'Standard Mode' : 'AI Proctored'}</span>
+                    <span>{exam.proctoringMode === 'OFF' ? 'Proctoring off' : 'Proctoring enabled'}</span>
                   </div>
                   <button
                     onClick={() => onStartExam(exam)}
@@ -260,6 +248,32 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
           </div>
         )}
       </div>
+
+      {attemptHistory.length > 0 && (
+        <section className="space-y-3 border-t border-slate-200 pt-5">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Recent attempts</h2>
+            <p className="mt-1 text-sm text-slate-600">Your latest assessment activity and available scores.</p>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table className="w-full min-w-[650px] text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase text-slate-600"><tr><th className="px-4 py-3">Assessment</th><th className="px-4 py-3">Started</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Score</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {attemptHistory.slice(0, 5).map((attempt, index) => {
+                  const status = attempt.status || 'Unknown';
+                  const date = attempt.createdAt || attempt.submittedAt;
+                  return <tr key={attempt.attemptUuid || attempt.id || index}>
+                    <td className="px-4 py-3"><div className="font-medium text-slate-900">{attempt.examination?.title || 'Assessment attempt'}</div><div className="mt-0.5 text-xs text-slate-500">{attempt.examination?.subject || 'Assessment'}</div></td>
+                    <td className="px-4 py-3 text-slate-600">{date ? new Date(date).toLocaleString() : '—'}</td>
+                    <td className="px-4 py-3"><span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">{status.replace(/_/g, ' ').toLowerCase()}</span></td>
+                    <td className="px-4 py-3 text-right font-medium text-slate-800">{attempt.percentage == null ? '—' : `${attempt.percentage}%`}</td>
+                  </tr>;
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {/* Earned Certificates Mini-Preview */}
       {certificates.length > 0 && (

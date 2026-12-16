@@ -15,7 +15,7 @@ export const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onA
   const [phone, setPhone] = useState('');
   const [joiningDate, setJoiningDate] = useState(new Date().toISOString().substring(0, 10));
   const [examEligibility, setExamEligibility] = useState('ELIGIBLE');
-  const [assignedExamIds, setAssignedExamIds] = useState('ALL');
+  const [assignedExamIds, setAssignedExamIds] = useState('NONE');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -173,16 +173,14 @@ export const AddEmployeeModal: React.FC<AddEmployeeModalProps> = ({ onClose, onA
                 onChange={(e) => setAssignedExamIds(e.target.value)}
                 className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
               >
+                <option value="NONE">No exam access yet — assign from Student Management</option>
                 <option value="ALL">All Available Exams</option>
-                <option value="1,2">AI & ML Exams Only</option>
-                <option value="3,4">Data Science & Java Only</option>
-                <option value="5,6">Web & Shell Scripting Only</option>
               </select>
             </div>
           </div>
 
           <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-500">
-            Account will be created in <b className="text-slate-800">PENDING_ACTIVATION</b> status. A single-use activation email link (valid for 48 hours) will be automatically generated.
+            Account will be created in <b className="text-slate-800">PENDING_ACTIVATION</b> status. Exam access starts with your selection above; you can assign specific exams to selected candidates from Student Management.
           </div>
 
           {/* Footer Buttons */}

@@ -47,6 +47,9 @@ public class Employee {
     @Column(name = "assigned_exam_ids", length = 500)
     private String assignedExamIds = "ALL";
 
+    @Column(name = "profile_data_json", columnDefinition = "TEXT")
+    private String profileDataJson;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -97,6 +100,9 @@ public class Employee {
 
     public String getAssignedExamIds() { return assignedExamIds; }
     public void setAssignedExamIds(String assignedExamIds) { this.assignedExamIds = assignedExamIds; }
+
+    public String getProfileDataJson() { return profileDataJson; }
+    public void setProfileDataJson(String profileDataJson) { this.profileDataJson = profileDataJson; }
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }

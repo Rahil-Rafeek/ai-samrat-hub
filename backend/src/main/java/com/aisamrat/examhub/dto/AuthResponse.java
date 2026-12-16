@@ -1,6 +1,8 @@
 package com.aisamrat.examhub.dto;
 
 import com.aisamrat.examhub.enums.Role;
+import com.aisamrat.examhub.enums.FeaturePermission;
+import java.util.Set;
 
 public record AuthResponse(
         String token,
@@ -11,6 +13,7 @@ public record AuthResponse(
         Long employeeId,
         String employeeCode,
         String department,
-        String designation
+        String designation,
+        Set<FeaturePermission> permissions
 ) {}
 

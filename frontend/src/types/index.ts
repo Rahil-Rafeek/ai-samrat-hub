@@ -1,4 +1,17 @@
 export type Role = 'SUPER_ADMIN' | 'EVALUATOR' | 'EMPLOYEE';
+export type FeaturePermission =
+  | 'DASHBOARD_VIEW'
+  | 'CANDIDATES_MANAGE'
+  | 'EXAMS_MANAGE'
+  | 'PROCTORING_VIEW'
+  | 'SUBMISSIONS_REVIEW'
+  | 'CODING_ASSESSMENT'
+  | 'QUESTION_BANK_MANAGE'
+  | 'CERTIFICATES_MANAGE'
+  | 'AUDIT_LOGS_VIEW'
+  | 'REPORTS_EXPORT'
+  | 'CREDENTIAL_VERIFY'
+  | 'CANDIDATE_PORTAL';
 
 export type AttemptStatus = 'IN_PROGRESS' | 'SUBMITTED' | 'TERMINATED_VIOLATION' | 'EXPIRED';
 
@@ -19,6 +32,7 @@ export interface User {
   employeeCode?: string;
   department?: string;
   designation?: string;
+  permissions?: FeaturePermission[];
   token?: string;
 }
 
@@ -77,7 +91,16 @@ export interface Examination {
   proctoringMode: ProctoringMode;
   examType?: string;
   isActive: boolean;
+  activeBatchIds?: string;
+  batchStatuses?: ExaminationBatchStatus[];
   instructions: string;
+}
+
+export interface ExaminationBatchStatus {
+  batchKey: string;
+  batchName: string;
+  active: boolean;
+  assignedCandidateCount: number;
 }
 
 export interface QuestionReview {
@@ -312,7 +335,39 @@ export interface EmployeeDetailDto {
   canAccessExams: boolean;
   totalExamsTaken: number;
   averageScorePercentage: number;
+    assignedExamIds?: string;
   registeredAt: string;
+  profileDataJson?: string;
+}
+
+export type IntakeFieldType = 'text' | 'email' | 'tel' | 'number' | 'textarea' | 'select' | 'date';
+
+export interface IntakeField {
+  key: string;
+  label: string;
+  type: IntakeFieldType;
+  required: boolean;
+  options?: string[];
+}
+
+export interface IntakeFormConfig {
+  id?: number;
+  publicToken?: string;
+  title: string;
+  description: string;
+  fields: IntakeField[];
+  active: boolean;
+}
+
+export interface IntakeSubmission {
+  id: number;
+  fullName: string;
+  email: string;
+  answers: Record<string, string>;
+  submittedAt: string;
+  status?: string;
+  formTitle?: string;
+  issue?: string;
 }
 
 export interface RosterEntryDto {

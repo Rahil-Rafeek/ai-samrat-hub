@@ -1,19 +1,17 @@
 import React, { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { FeaturePermission } from '../../types';
 import {
   LayoutDashboard,
   BookOpen,
   Award,
   Video,
   FileCheck,
-  BarChart3,
   Users,
   ShieldCheck,
   ShieldAlert,
-  HardDrive,
   Code,
   Sparkles,
-  Activity,
   Layers,
   Search,
   ChevronLeft,
@@ -51,8 +49,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onSelectView }) =
   ];
 
   const evaluatorLinks: NavItem[] = [
+    { id: 'dashboard', label: 'Command Center', icon: LayoutDashboard },
+    { id: 'students', label: 'Student Management', icon: Users },
+    { id: 'examinations', label: 'Exam Management', icon: Layers },
+    { id: 'proctoring', label: 'Live Proctoring Wall', icon: Video },
     { id: 'submissions', label: 'Answer-Sheet Review', icon: FileCheck },
     { id: 'coding', label: 'Coding Assessment Lab', icon: Code },
+    { id: 'questions', label: 'Question Bank', icon: BookOpen },
+    { id: 'certificates', label: 'Certificates Registry', icon: Award },
+    { id: 'auditLogs', label: 'Audit Logs', icon: ShieldAlert },
     { id: 'verify', label: 'Verify Credential', icon: ShieldCheck },
   ];
 
@@ -60,22 +65,38 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onSelectView }) =
     { id: 'dashboard', label: 'Command Center', icon: LayoutDashboard },
     { id: 'students', label: 'Student Management', icon: Users },
     { id: 'examinations', label: 'Exam Management', icon: Layers },
-    { id: 'intelligence', label: 'Intelligence Centre', icon: Sparkles, badge: 'AI', badgeColor: 'bg-purple-600 text-white' },
     { id: 'proctoring', label: 'Live Proctoring Wall', icon: Video, badge: 'LIVE', badgeColor: 'bg-rose-600 text-white' },
     { id: 'submissions', label: 'Answer-Sheet Review', icon: FileCheck },
     { id: 'coding', label: 'Coding Assessment Lab', icon: Code, badge: 'IDE', badgeColor: 'bg-slate-700 text-white' },
     { id: 'questions', label: 'Question Bank', icon: BookOpen },
     { id: 'certificates', label: 'Certificates Registry', icon: Award },
-    { id: 'analytics', label: 'Performance Analytics', icon: BarChart3 },
-    { id: 'systemHealth', label: 'System Health', icon: Activity },
     { id: 'auditLogs', label: 'Audit Logs', icon: ShieldAlert },
-    { id: 'backups', label: 'Backup & Recovery', icon: HardDrive },
     { id: 'verify', label: 'Verify Credential', icon: ShieldCheck },
+    { id: 'teamAccess', label: 'Team Access', icon: Users },
   ];
+
+  const permissionByView: Record<string, FeaturePermission> = {
+    dashboard: 'DASHBOARD_VIEW',
+    students: 'CANDIDATES_MANAGE',
+    examinations: 'EXAMS_MANAGE',
+    proctoring: 'PROCTORING_VIEW',
+    submissions: 'SUBMISSIONS_REVIEW',
+    coding: 'CODING_ASSESSMENT',
+    questions: 'QUESTION_BANK_MANAGE',
+    certificates: 'CERTIFICATES_MANAGE',
+    auditLogs: 'AUDIT_LOGS_VIEW',
+    verify: 'CREDENTIAL_VERIFY',
+  };
 
   let links = employeeLinks;
   if (role === 'SUPER_ADMIN') links = adminLinks;
-  else if (role === 'EVALUATOR') links = evaluatorLinks;
+  else if (role === 'EVALUATOR') {
+    const permissions = user.permissions || ['SUBMISSIONS_REVIEW', 'CODING_ASSESSMENT', 'CREDENTIAL_VERIFY'];
+    links = evaluatorLinks.filter((item) => {
+      const permission = permissionByView[item.id];
+      return !!permission && permissions.includes(permission);
+    });
+  }
 
   const filteredLinks = searchQuery.trim()
     ? links.filter((item) =>
@@ -196,27 +217,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentView, onSelectView }) =
         </nav>
       </div>
 
-      {/* Bottom Integrity Card */}
-      <div className="pr-3 pt-3">
-        {collapsed ? (
-          <div
-            className="p-2.5 rounded-2xl bg-slate-50/90 border border-slate-200/80 flex items-center justify-center text-blue-700"
-            title="Integrity Guard 2.0 Active"
-          >
-            <ShieldCheck className="w-4 h-4" />
-          </div>
-        ) : (
-          <div className="p-3.5 rounded-2xl bg-slate-50/90 backdrop-blur-sm border border-slate-200/80 text-xs text-slate-600 space-y-1.5">
-            <div className="flex items-center space-x-2 text-blue-700 font-semibold">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>Integrity Guard 2.0</span>
-            </div>
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              3-warning policy, real-time green box face tracking, and dual webcam-screen proctoring active.
-            </p>
-          </div>
-        )}
-      </div>
     </aside>
   );
 };

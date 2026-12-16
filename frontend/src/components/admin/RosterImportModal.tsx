@@ -35,20 +35,30 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
 }) => {
   const [entries, setEntries] = useState<RosterEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [activeTab, setActiveTab] = useState<'ready' | 'review' | 'preview'>('ready');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editName, setEditName] = useState('');
   const [previewEntry, setPreviewEntry] = useState<RosterEntry | null>(null);
 
-  useEffect(() => {
+  const loadRoster = () => {
+    setLoading(true);
+    setLoadError(null);
     apiRequest<RosterEntry[]>('/admin/roster/initial')
       .then((data) => {
         setEntries(data);
         if (data.length > 0) setPreviewEntry(data[0]);
       })
-      .catch((err) => console.error('Failed to load roster extraction:', err))
+      .catch((err) => {
+        console.error('Failed to load pending roster:', err);
+        setLoadError(err instanceof Error ? err.message : 'The roster could not be loaded.');
+      })
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadRoster();
   }, []);
 
   const handleSaveName = (id: number) => {
@@ -63,7 +73,7 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
   const handleApproveImport = async () => {
     if (
       !confirm(
-        `Approve and provision ${entries.length} student accounts into PostgreSQL with unique AIS-EMP-XXXX IDs and activation invitations?`
+        `Approve and provision ${entries.length} candidate accounts with assigned IDs and activation invitations?`
       )
     )
       return;
@@ -99,14 +109,11 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
             <div>
               <div className="flex items-center space-x-2">
                 <h2 className="text-base font-bold text-slate-900">
-                  Initial Student Roster Extraction
+                  Review candidate roster
                 </h2>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-200">
-                  SCREENSHOT SOURCE
-                </span>
               </div>
               <p className="text-xs text-slate-500">
-                Extracted 43 entries from AI SAMRAT company distribution screenshots
+                Check the candidate records returned by the existing roster service before provisioning accounts.
               </p>
             </div>
           </div>
@@ -161,7 +168,13 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
         {/* Tab Body */}
         <div className="p-6 overflow-y-auto flex-1">
           {loading ? (
-            <div className="py-12 text-center text-xs text-slate-500">Loading extracted roster...</div>
+            <div role="status" className="py-12 text-center text-sm text-slate-600">Loading pending roster…</div>
+          ) : loadError ? (
+            <div role="alert" className="mx-auto max-w-lg rounded-lg border border-rose-200 bg-rose-50 p-5 text-center">
+              <p className="text-sm font-medium text-rose-800">Could not load the pending roster</p>
+              <p className="mt-1 text-xs text-rose-700">{loadError}</p>
+              <button type="button" onClick={loadRoster} className="mt-3 rounded-md border border-rose-300 bg-white px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">Try again</button>
+            </div>
           ) : activeTab === 'ready' ? (
             <div className="border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
               <table className="w-full text-left text-xs">
@@ -175,7 +188,13 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
-                  {readyEntries.map((e) => (
+                    {readyEntries.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="p-8 text-center text-slate-500">
+                          No candidates are ready to provision. Review any flagged records or close this window.
+                        </td>
+                      </tr>
+                    ) : readyEntries.map((e) => (
                     <tr key={e.id} className="hover:bg-slate-50/80 transition">
                       <td className="p-3 font-mono text-blue-700 font-semibold">{e.suggestedEmployeeId}</td>
                       <td className="p-3 font-semibold text-slate-900">{e.fullName}</td>
@@ -191,9 +210,7 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
             <div className="space-y-4">
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center space-x-2">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>
-                  The following 7 entries had missing names or channel aliases in the screenshot headers. You may edit their display names before saving.
-                </span>
+                <span>Review these entries and correct candidate names where needed before provisioning.</span>
               </div>
 
               <div className="border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
@@ -208,7 +225,11 @@ export const RosterImportModal: React.FC<RosterImportModalProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {reviewEntries.map((e) => (
+                    {reviewEntries.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="p-8 text-center text-slate-500">No candidates require review.</td>
+                      </tr>
+                    ) : reviewEntries.map((e) => (
                       <tr key={e.id} className="hover:bg-amber-50/30 transition">
                         <td className="p-3 font-mono text-blue-700 font-semibold">{e.suggestedEmployeeId}</td>
                         <td className="p-3 font-mono text-slate-700">{e.email}</td>

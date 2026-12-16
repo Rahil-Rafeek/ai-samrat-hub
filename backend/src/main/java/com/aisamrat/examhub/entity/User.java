@@ -1,8 +1,11 @@
 package com.aisamrat.examhub.entity;
 
 import com.aisamrat.examhub.enums.Role;
+import com.aisamrat.examhub.enums.FeaturePermission;
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 @Entity
 @Table(name = "users")
@@ -27,6 +30,12 @@ public class User {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private Role role;
+
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "user_feature_permissions", joinColumns = @JoinColumn(name = "user_id"))
+    @Enumerated(EnumType.STRING)
+    @Column(name = "permission", nullable = false, length = 64)
+    private Set<FeaturePermission> permissions = new LinkedHashSet<>();
 
     @Column(nullable = false)
     private boolean enabled = true;
@@ -67,6 +76,11 @@ public class User {
 
     public Role getRole() { return role; }
     public void setRole(Role role) { this.role = role; }
+
+    public Set<FeaturePermission> getPermissions() { return permissions; }
+    public void setPermissions(Set<FeaturePermission> permissions) {
+        this.permissions = permissions == null ? new LinkedHashSet<>() : new LinkedHashSet<>(permissions);
+    }
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }

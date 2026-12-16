@@ -20,6 +20,8 @@ public record EmployeeDetailDto(
         boolean isEmailVerified,
         int completedExamsCount,
         Double averageScore,
+        String assignedExamIds,
+        String profileDataJson,
         String createdAt
 ) {}
 

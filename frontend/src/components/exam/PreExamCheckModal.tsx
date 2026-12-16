@@ -106,7 +106,7 @@ export const PreExamCheckModal: React.FC<PreExamCheckModalProps> = ({
               <span>Mandatory Live Proctoring & Integrity Consent</span>
             </div>
             <p className="leading-relaxed opacity-90">
-              In accordance with AI SAMRAT Enterprise Examination Guidelines, this session requires continuous full-screen display, live webcam capture, and active desktop screen sharing. All violations including tab switching (3 warnings max) and full-screen exits will be audited.
+              This session records when the assessment tab becomes hidden or fullscreen mode is exited. Brief window-focus changes and camera lighting or movement do not count as integrity warnings. Up to five distinct events are allowed; a sixth event ends the attempt.
             </p>
           </div>
 

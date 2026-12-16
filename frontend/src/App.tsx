@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from './context/AuthContext';
 import { PublicLandingPage } from './pages/PublicLandingPage';
+import { PublicIntakeFormPage } from './pages/PublicIntakeFormPage';
 import { LoginPage } from './pages/LoginPage';
 import { AccountActivationPage } from './pages/AccountActivationPage';
 import { EmployeeDashboard } from './pages/EmployeeDashboard';
@@ -20,6 +21,18 @@ import { proctoringMedia } from './services/proctoring';
 export const App: React.FC = () => {
   const { user, loading } = useAuth();
   const [currentView, setCurrentView] = useState<string>('dashboard');
+  const evaluatorDefaultTab = ([
+    ['DASHBOARD_VIEW', 'overview'],
+    ['REPORTS_EXPORT', 'overview'],
+    ['CANDIDATES_MANAGE', 'students'],
+    ['EXAMS_MANAGE', 'examinations'],
+    ['PROCTORING_VIEW', 'proctoring'],
+    ['SUBMISSIONS_REVIEW', 'submissions'],
+    ['CODING_ASSESSMENT', 'coding'],
+    ['QUESTION_BANK_MANAGE', 'questions'],
+    ['CERTIFICATES_MANAGE', 'certificates'],
+    ['AUDIT_LOGS_VIEW', 'auditLogs'],
+  ] as const).find(([permission]) => user?.permissions?.includes(permission))?.[1] || 'submissions';
 
   // Exam flow states
   const [selectedExamForInstructions, setSelectedExamForInstructions] = useState<Examination | null>(null);
@@ -32,14 +45,22 @@ export const App: React.FC = () => {
   // Activation token state
   const [activationToken, setActivationToken] = useState<string>('');
 
-  // Check URL on load for activation or verification links
+  // Public candidate intake form token state
+  const [intakeToken, setIntakeToken] = useState<string>('');
+
+  // Check URL on load for activation, verification, or intake form links
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const urlParams = new URLSearchParams(window.location.search);
       const tokenParam = urlParams.get('token');
       const certParam = urlParams.get('cert') || urlParams.get('code');
+      const intakeParam = urlParams.get('intake');
+      const intakePathMatch = window.location.pathname.match(/\/intake\/([^/?#]+)/);
 
-      if (tokenParam || window.location.pathname.includes('activate')) {
+      if (intakePathMatch?.[1] || intakeParam) {
+        setIntakeToken(decodeURIComponent(intakePathMatch?.[1] || intakeParam || ''));
+        setCurrentView('intake');
+      } else if (tokenParam || window.location.pathname.includes('activate')) {
         if (tokenParam) setActivationToken(tokenParam);
         setCurrentView('activate');
       } else if (certParam) {
@@ -79,6 +100,21 @@ export const App: React.FC = () => {
   // ==========================================
   // UNATHENTICATED PUBLIC WORKFLOWS
   // ==========================================
+
+  // Public Candidate Intake Form (Accessible via shared URL)
+  if (currentView === 'intake') {
+    return (
+      <PublicIntakeFormPage
+        token={intakeToken}
+        onGoToPortal={() => {
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, '', '/');
+          }
+          setCurrentView(user ? 'dashboard' : 'landing');
+        }}
+      />
+    );
+  }
 
   // Account Activation Page (Accessible via invitation link / public)
   if (currentView === 'activate') {
@@ -153,7 +189,7 @@ export const App: React.FC = () => {
     );
   }
 
-  // Interface 5: Live Examination Room (3-Warning Policy, Real-Time Proctoring, Palette)
+  // Interface 5: Live Examination Room (5-Warning Policy, Real-Time Proctoring, Palette)
   if (activeExamData) {
     return (
       <ExamRoom
@@ -258,7 +294,7 @@ export const App: React.FC = () => {
           {(user.role === 'SUPER_ADMIN' || user.role === 'EVALUATOR') && (
             <AdminDashboard initialTab={
               ['dashboard', 'login', 'landing'].includes(currentView)
-                ? (user.role === 'EVALUATOR' ? 'submissions' : 'overview')
+                ? (user.role === 'EVALUATOR' ? evaluatorDefaultTab : 'overview')
                 : currentView
             } />
           )}

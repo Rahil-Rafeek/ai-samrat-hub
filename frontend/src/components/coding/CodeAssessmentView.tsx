@@ -88,7 +88,7 @@ interface CodingSubmissionRecord {
 type Lang = 'PYTHON' | 'JAVA' | 'C' | 'CPP';
 
 const EXAM_DURATION_SECONDS = 60 * 60; // 1 Hour (3600s)
-const MAX_WARNINGS = 3;
+const MAX_WARNINGS = 5;
 
 interface CodeAssessmentViewProps {
   onBackToDashboard?: () => void;
@@ -128,19 +128,18 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
   const [webcamTested, setWebcamTested] = useState<boolean | null>(null);
   const [fullscreenTested, setFullscreenTested] = useState<boolean | null>(null);
   const [networkPing, setNetworkPing] = useState<number | null>(null);
+  const [showFinishConfirm, setShowFinishConfirm] = useState(false);
+  const [draftSaveStatus, setDraftSaveStatus] = useState<'saved' | 'saving' | 'error'>('saved');
 
-  const [headPositionStatus, setHeadPositionStatus] = useState<string>('Center • Focused');
+  const [headPositionStatus, setHeadPositionStatus] = useState<string>('Camera preview waiting');
 
   const lineNumRef = useRef<HTMLDivElement>(null);
   const previewVideoRef = useRef<HTMLVideoElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const offscreenCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const trackingStateRef = useRef<'FOCUSED' | 'LOOKING_AWAY' | 'ABSENT'>('FOCUSED');
-  const absenceStreakRef = useRef<number>(0);
-  const lookingAwayStreakRef = useRef<number>(0);
   const faceTrackerRef = useRef<number | null>(null);
   const lastViolationAtRef = useRef<number>(0);
+  const wasFullscreenRef = useRef<boolean>(!!document.fullscreenElement);
   const finalizedRef = useRef<boolean>(false);
   const remainingSecondsRef = useRef<number>(EXAM_DURATION_SECONDS);
   const warningsRef = useRef<number>(0);
@@ -181,6 +180,10 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
           });
         } catch (err) {
           console.error('Failed to finalize coding submission:', err);
+          finalizedRef.current = false;
+          setTerminatingMsg(null);
+          setWarningMessage(`Your exam is still active because submission could not be confirmed. ${err instanceof Error ? err.message : 'Check your connection and retry.'}`);
+          return;
         }
       }
 
@@ -199,6 +202,24 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
     },
     [isCandidate, logout]
   );
+
+  useEffect(() => {
+    if (!isCandidate || !examStarted || !codingAttemptUuidRef.current || finalizedRef.current) return;
+    const timer = window.setTimeout(() => {
+      setDraftSaveStatus('saving');
+      apiRequest('/coding/drafts', {
+        method: 'POST',
+        body: JSON.stringify({ attemptUuid: codingAttemptUuidRef.current, drafts }),
+      }).then(() => setDraftSaveStatus('saved'))
+        .catch((error) => {
+          console.error('Could not save coding drafts:', error);
+          setDraftSaveStatus('error');
+        });
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [drafts, examStarted, isCandidate]);
+
+  const requestFinishAssessment = () => setShowFinishConfirm(true);
 
   // Ensure no screen share prompt ever runs & measure latency
   useEffect(() => {
@@ -262,170 +283,38 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
     return () => clearInterval(timer);
   }, [examStarted, isCandidate, finalizeAndLogout]);
 
-  // Register malpractice warning (max 3 -> auto-logout)
+  // Five server-recorded warnings are allowed; the next distinct event ends the attempt.
   const registerViolation = useCallback(
-    (reason: string) => {
+    async (eventType: 'TAB_SWITCH' | 'FULLSCREEN_EXIT', reason: string) => {
       if (!isCandidate || !examStarted || finalizedRef.current) return;
       const now = Date.now();
-      if (now - lastViolationAtRef.current < 8000) return;
+      if (now - lastViolationAtRef.current < 2500) return;
       lastViolationAtRef.current = now;
-
-      setWarnings((prev) => {
-        const next = prev + 1;
-        setWarningMessage(`Warning ${next}/${MAX_WARNINGS}: ${reason}`);
-        if (next >= MAX_WARNINGS) {
-          finalizeAndLogout(
-            `Maximum proctoring warnings (${MAX_WARNINGS}/${MAX_WARNINGS}) reached (${reason}). Assessment terminated and logged out.`
-          );
-        }
-        return next;
-      });
+      try {
+        const result = await apiRequest<{ ignored?: boolean; violationNumber: number; warningMessage?: string; isTerminated?: boolean }>('/coding/violation', {
+          method: 'POST',
+          body: JSON.stringify({ attemptUuid: codingAttemptUuidRef.current, eventType }),
+        });
+        if (result.ignored) return;
+        warningsRef.current = result.violationNumber;
+        setWarnings(result.violationNumber);
+        setWarningMessage(result.warningMessage || `Warning ${result.violationNumber}/${MAX_WARNINGS}: ${reason}`);
+        if (result.isTerminated) finalizeAndLogout(result.warningMessage || 'The sixth distinct integrity event ended the assessment.');
+      } catch (error) {
+        console.error('Could not send coding integrity event to the server:', error);
+        setWarningMessage(`Integrity event was not recorded. Your exam remains active; reconnect before continuing. ${error instanceof Error ? error.message : ''}`.trim());
+      }
     },
     [isCandidate, examStarted, finalizeAndLogout]
   );
 
-  // Real-time Face Tracking & Bounding Box Overlay (matches MCQ ExamRoom proctoring)
+  // Camera frames are provided to the proctor for review; browser pixel heuristics do not issue warnings.
   useEffect(() => {
     if (!isCandidate || !examStarted) return;
-
     const detectorInterval = window.setInterval(() => {
-      try {
-        const video = videoRef.current;
-        if (!video || video.readyState < 2 || video.videoWidth === 0) return;
-
-        if (!offscreenCanvasRef.current) {
-          offscreenCanvasRef.current = document.createElement('canvas');
-          offscreenCanvasRef.current.width = 160;
-          offscreenCanvasRef.current.height = 120;
-        }
-        const off = offscreenCanvasRef.current;
-        const octx = off.getContext('2d', { willReadFrequently: true });
-        if (!octx) return;
-
-        octx.drawImage(video, 0, 0, 160, 120);
-        const data = octx.getImageData(0, 0, 160, 120).data;
-
-        let inBoxSkinCount = 0;
-        let inBoxTotalPixels = 0;
-        let leftOuterSkinCount = 0;
-        let leftOuterTotal = 0;
-        let rightOuterSkinCount = 0;
-        let rightOuterTotal = 0;
-        let sumX = 0;
-        let sumY = 0;
-        let phoneGlarePixels = 0;
-        let lowerZonePixels = 0;
-
-        // Green box corresponds to x in [34..126], y in [18..100]
-        for (let y = 8; y < 114; y++) {
-          for (let x = 4; x < 156; x++) {
-            const pIdx = y * 160 + x;
-            const idx = pIdx * 4;
-            const r = data[idx];
-            const g = data[idx + 1];
-            const b = data[idx + 2];
-
-            const isSkin =
-              r > 45 && g > 30 && b > 15 &&
-              r > g && r > b &&
-              (r - g) >= 8 && (r - b) >= 8 &&
-              Math.max(r, g, b) - Math.min(r, g, b) >= 12;
-
-            const inGreenBox = x >= 34 && x <= 126 && y >= 18 && y <= 100;
-            if (inGreenBox) {
-              inBoxTotalPixels++;
-              if (isSkin) {
-                inBoxSkinCount++;
-                sumX += x;
-                sumY += y;
-              }
-            } else if (x < 28 && y >= 16 && y <= 100) {
-              leftOuterTotal++;
-              if (isSkin) leftOuterSkinCount++;
-            } else if (x > 132 && y >= 16 && y <= 100) {
-              rightOuterTotal++;
-              if (isSkin) rightOuterSkinCount++;
-            }
-
-            // Detect bright phone screen glare in lower hand/desk region (y >= 68)
-            if (y >= 68 && x >= 24 && x <= 136) {
-              lowerZonePixels++;
-              if ((b > 205 && r > 180 && g > 180 && b - r >= 12) || (r > 240 && g > 240 && b > 240)) {
-                phoneGlarePixels++;
-              }
-            }
-          }
-        }
-
-        const inBoxRatio = inBoxTotalPixels > 0 ? inBoxSkinCount / inBoxTotalPixels : 0;
-        const leftOuterRatio = leftOuterTotal > 0 ? leftOuterSkinCount / leftOuterTotal : 0;
-        const rightOuterRatio = rightOuterTotal > 0 ? rightOuterSkinCount / rightOuterTotal : 0;
-        const phoneGlareRatio = lowerZonePixels > 0 ? phoneGlarePixels / lowerZonePixels : 0;
-
-        // Optional Chrome FaceDetector check for multiple persons
-        if (typeof (window as any).FaceDetector === 'function') {
-          try {
-            const fd = new (window as any).FaceDetector({ fastMode: true, maxDetectedFaces: 5 });
-            fd.detect(off)
-              .then((faces: any[]) => {
-                if (Array.isArray(faces) && faces.length > 1) {
-                  trackingStateRef.current = 'LOOKING_AWAY';
-                  setHeadPositionStatus('Multiple Persons Detected!');
-                  registerViolation('Multiple persons detected in camera frame. Only the candidate is permitted.');
-                }
-              })
-              .catch(() => {});
-          } catch {}
-        }
-
-        // Calibrated thresholds so brief movements (like adjusting hair) do NOT false-trigger
-        if (leftOuterRatio > 0.22 || rightOuterRatio > 0.22) {
-          lookingAwayStreakRef.current += 1;
-          if (lookingAwayStreakRef.current >= 4) {
-            trackingStateRef.current = 'LOOKING_AWAY';
-            setHeadPositionStatus('Other Person Detected!');
-            lookingAwayStreakRef.current = 0;
-            registerViolation('Another person detected in camera frame. Only the exam candidate may be present.');
-          }
-        } else if (inBoxRatio < 0.045) {
-          absenceStreakRef.current += 1;
-          lookingAwayStreakRef.current = 0;
-          if (absenceStreakRef.current >= 5) {
-            trackingStateRef.current = 'ABSENT';
-            setHeadPositionStatus('Outside Green Box / Absent');
-            absenceStreakRef.current = 0;
-            registerViolation('Candidate moved out of the green box or left camera frame');
-          }
-        } else if (phoneGlareRatio > 0.16) {
-          lookingAwayStreakRef.current += 1;
-          if (lookingAwayStreakRef.current >= 4) {
-            trackingStateRef.current = 'LOOKING_AWAY';
-            setHeadPositionStatus('Mobile / Gadget Detected');
-            lookingAwayStreakRef.current = 0;
-            registerViolation('Prohibited mobile phone or electronic gadget detected in frame');
-          }
-        } else {
-          absenceStreakRef.current = 0;
-          const normX = (sumX / inBoxSkinCount) / 160;
-          const normY = (sumY / inBoxSkinCount) / 120;
-          if (normX < 0.26 || normX > 0.74 || normY < 0.18 || normY > 0.76) {
-            lookingAwayStreakRef.current += 1;
-            if (lookingAwayStreakRef.current >= 4) {
-              trackingStateRef.current = 'LOOKING_AWAY';
-              setHeadPositionStatus('Moving Out of Box • Warning');
-              lookingAwayStreakRef.current = 0;
-              registerViolation('Sustained head movement / looking away outside center green box');
-            }
-          } else {
-            lookingAwayStreakRef.current = 0;
-            trackingStateRef.current = 'FOCUSED';
-            setHeadPositionStatus('Center • Focused');
-          }
-        }
-      } catch {
-        // ignore transient frame read errors
-      }
-    }, 750);
+      const video = videoRef.current;
+      setHeadPositionStatus(video && video.readyState >= 2 && !video.paused ? 'Camera preview active' : 'Camera reconnecting');
+    }, 1000);
 
     const drawFaceBox = () => {
       const canvas = canvasRef.current;
@@ -436,20 +325,9 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
           const h = canvas.height;
           ctx.clearRect(0, 0, w, h);
 
-          const state = trackingStateRef.current;
           let strokeColor = '#10B981';
           let pillBg = 'rgba(16, 185, 129, 0.9)';
-          let labelText = 'FACE VERIFIED: FOCUSED';
-
-          if (state === 'LOOKING_AWAY') {
-            strokeColor = '#F59E0B';
-            pillBg = 'rgba(245, 158, 11, 0.95)';
-            labelText = 'LOOKING AWAY DETECTED';
-          } else if (state === 'ABSENT') {
-            strokeColor = '#EF4444';
-            pillBg = 'rgba(239, 68, 68, 0.95)';
-            labelText = 'NO FACE DETECTED';
-          }
+          const labelText = 'CAMERA PREVIEW ACTIVE';
 
           const boxX = w * 0.20;
           const boxY = h * 0.14;
@@ -458,7 +336,7 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
 
           ctx.strokeStyle = strokeColor;
           ctx.lineWidth = 2.5;
-          ctx.setLineDash(state === 'FOCUSED' ? [6, 3] : [3, 2]);
+          ctx.setLineDash([6, 3]);
           ctx.strokeRect(boxX, boxY, boxW, boxH);
           ctx.setLineDash([]);
 
@@ -527,13 +405,8 @@ export const CodeAssessmentView: React.FC<CodeAssessmentViewProps> = ({ onBackTo
             employeeName: user?.fullName || user?.username,
             examTitle: 'Programming & Coding Assessment',
             imageBase64,
-            headPosition:
-              trackingStateRef.current === 'ABSENT'
-                ? 'Outside Green Box / Absent'
-                : trackingStateRef.current === 'LOOKING_AWAY'
-                ? 'Warning • Movement / Person / Gadget'
-                : 'Center • Focused',
-            trackingState: trackingStateRef.current,
+            headPosition: 'Camera preview active',
+            trackingState: 'CAMERA_PREVIEW',
             warnings: warningsRef.current,
           }),
         })
@@ -571,19 +444,18 @@ useEffect(() => {
 
   const handleVisibility = () => {
     if (document.hidden) {
-      registerViolation('Tab switching / window minimized detected');
+      void registerViolation('TAB_SWITCH', 'Assessment tab became hidden');
     }
-  };
-
-  const handleBlur = () => {
-    registerViolation('Focus left the assessment window');
   };
 
   const handleFullscreenChange = () => {
     const fs = !!document.fullscreenElement;
     setIsFullscreen(fs);
-    if (!fs) {
-      registerViolation('Exited mandatory fullscreen mode');
+    if (fs) {
+      wasFullscreenRef.current = true;
+    } else if (wasFullscreenRef.current) {
+      wasFullscreenRef.current = false;
+      void registerViolation('FULLSCREEN_EXIT', 'Exited fullscreen mode');
     }
   };
 
@@ -597,7 +469,7 @@ useEffect(() => {
       if (navigator.clipboard?.writeText) {
         navigator.clipboard.writeText('').catch(() => { });
       }
-      registerViolation('Screenshot attempt blocked');
+      setWarningMessage('Screenshot shortcut blocked. It has not been counted as an integrity warning.');
       return;
     }
 
@@ -608,7 +480,7 @@ useEffect(() => {
       (ctrlOrMeta && ['u', 's', 'p'].includes(key))
     ) {
       e.preventDefault();
-      registerViolation('Restricted developer/browser shortcut blocked');
+      setWarningMessage('Restricted browser shortcut blocked. It has not been counted as an integrity warning.');
       return;
     }
 
@@ -629,7 +501,6 @@ useEffect(() => {
   };
 
   document.addEventListener('visibilitychange', handleVisibility);
-  window.addEventListener('blur', handleBlur);
   document.addEventListener('fullscreenchange', handleFullscreenChange);
   window.addEventListener('keydown', handleKeyDown, true);
   document.addEventListener('copy', handleBlockClipboard, true);
@@ -639,7 +510,6 @@ useEffect(() => {
 
   return () => {
     document.removeEventListener('visibilitychange', handleVisibility);
-    window.removeEventListener('blur', handleBlur);
     document.removeEventListener('fullscreenchange', handleFullscreenChange);
     window.removeEventListener('keydown', handleKeyDown, true);
     document.removeEventListener('copy', handleBlockClipboard, true);
@@ -705,8 +575,18 @@ const handleStartProctoredExam = async () => {
     setWebcamTested(true);
 
     const startRes: any = await apiRequest('/coding/start', { method: 'POST' });
-    if (startRes?.attemptUuid) {
-      codingAttemptUuidRef.current = startRes.attemptUuid;
+    if (!startRes?.attemptUuid) throw new Error('The server did not create an active coding attempt. Please try again.');
+    codingAttemptUuidRef.current = startRes.attemptUuid;
+    const serverWarnings = Number(startRes.warningCount || 0);
+    warningsRef.current = serverWarnings;
+    setWarnings(serverWarnings);
+    const restoredDrafts = startRes.drafts && typeof startRes.drafts === 'object'
+      ? startRes.drafts as Record<string, string>
+      : {};
+    draftsRef.current = restoredDrafts;
+    setDrafts(restoredDrafts);
+    if (currentProblem) {
+      setCode(restoredDrafts[draftKey(currentProblem.id, language)] ?? currentProblem.starterCode[language] ?? '');
     }
 
     if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
@@ -921,8 +801,8 @@ if (isCandidate && !examStarted) {
               <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
               <span>Proctoring Rule</span>
             </div>
-            <div className="text-lg font-extrabold text-rose-600">3-Warning Limit</div>
-            <div className="text-[10px] text-slate-400">3rd Violation Terminates Exam</div>
+            <div className="text-lg font-extrabold text-rose-600">5-Warning Limit</div>
+            <div className="text-[10px] text-slate-400">6th Violation Terminates Exam</div>
           </div>
         </div>
 
@@ -955,8 +835,8 @@ if (isCandidate && !examStarted) {
                 <span>Real-Time Camera Proctoring</span>
               </div>
               <p>
-                Your webcam remains active during the entire 1-hour coding round. Ensure your face stays visible in
-                the live candidate camera preview.
+                Your camera feed is available to the proctor during the coding round. The camera preview does not
+                make automated identity or gaze decisions and does not count lighting or movement as a warning.
               </p>
             </div>
 
@@ -965,11 +845,11 @@ if (isCandidate && !examStarted) {
                 <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px]">
                   3
                 </span>
-                <span>Automatic 3-Warning Termination</span>
+                <span>Automatic 5-Warning Termination</span>
               </div>
               <p>
-                Warnings 1 and 2 notify you immediately. On the 3rd malpractice violation, the session terminates
-                automatically and logs you out of the assessment portal.
+                Warnings 1–5 notify you immediately. A sixth distinct integrity event terminates the session
+                and logs you out of the assessment portal.
               </p>
             </div>
 
@@ -1079,7 +959,7 @@ if (isCandidate && !examStarted) {
             <span className="text-xs text-slate-700 leading-relaxed">
               I, <strong>{user?.fullName}</strong> ({user?.employeeCode}), solemnly declare that I will take this
               technical coding assessment independently and with complete academic integrity. I agree to continuous
-              camera monitoring and the AI SAMRAT 3-warning proctoring policy.
+              camera monitoring and the AI SAMRAT 5-warning proctoring policy.
             </span>
           </label>
 
@@ -1135,7 +1015,7 @@ return (
           <AlertTriangle className="w-10 h-10 text-rose-600 mx-auto" />
           <h3 className="text-lg font-extrabold text-slate-900">Assessment Ended</h3>
           <p className="text-xs text-slate-600">{terminatingMsg}</p>
-          <p className="text-[11px] text-slate-400 font-mono">Logging out safely...</p>
+          <p className="text-[11px] text-slate-400 font-mono">Saving your answers and closing the session…</p>
         </div>
       </div>
     )}
@@ -1278,7 +1158,7 @@ return (
         {isCandidate && (
           <button
             type="button"
-            onClick={() => finalizeAndLogout('Coding assessment completed and submitted successfully.')}
+            onClick={requestFinishAssessment}
             className="flex items-center space-x-1 px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 transition"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -1302,6 +1182,27 @@ return (
         >
           Dismiss
         </button>
+      </div>
+    )}
+
+    {showFinishConfirm && (
+      <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-4" role="presentation">
+        <div role="dialog" aria-modal="true" aria-labelledby="coding-finish-title" className="w-full max-w-md space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-2xl">
+          <div>
+            <h2 id="coding-finish-title" className="text-lg font-semibold text-slate-900">Finish this coding assessment?</h2>
+            <p className="mt-1 text-sm text-slate-600">Your saved code and submitted solutions will be sent for review. You cannot return to this attempt after finishing.</p>
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-center text-xs">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3"><b className="block text-lg text-slate-900">{solvedCount}</b>Submitted</div>
+            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3"><b className="block text-lg text-amber-800">{Math.max(0, problems.length - solvedCount)}</b>Unsolved</div>
+            <div className="rounded-lg border border-blue-200 bg-blue-50 p-3"><b className="block text-lg text-blue-800">{draftSaveStatus === 'saved' ? 'Saved' : draftSaveStatus === 'saving' ? 'Saving' : 'Retry'}</b>Draft sync</div>
+          </div>
+          <p className="text-xs text-slate-600">Unsolved problems can be submitted with the code you have saved so far. Choose <b>Continue assessment</b> if you are not ready.</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setShowFinishConfirm(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Continue assessment</button>
+            <button type="button" onClick={() => { setShowFinishConfirm(false); void finalizeAndLogout('Candidate confirmed final submission of the coding assessment.'); }} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800">Finish &amp; submit</button>
+          </div>
+        </div>
       </div>
     )}
 
@@ -1745,7 +1646,7 @@ return (
       {isCandidate && (
         <aside className="w-72 border-l border-slate-200 bg-white p-4 flex flex-col justify-between overflow-y-auto shrink-0 space-y-4">
           <div className="space-y-4">
-            {/* LIVE WEBCAM WITH GREEN FACE BOUNDING BOX */}
+            {/* LIVE CAMERA PREVIEW FRAME */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center space-x-1">
@@ -1780,16 +1681,8 @@ return (
 
               <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex items-center justify-between">
                 <span>
-                  Head Position:{' '}
-                  <b
-                    className={
-                      trackingStateRef.current === 'ABSENT'
-                        ? 'text-rose-600'
-                        : trackingStateRef.current === 'LOOKING_AWAY'
-                          ? 'text-amber-600'
-                          : 'text-emerald-700'
-                    }
-                  >
+                  Camera Status:{' '}
+                  <b className="text-emerald-700">
                     {headPositionStatus}
                   </b>
                 </span>
@@ -1839,7 +1732,7 @@ return (
 
           <button
             type="button"
-            onClick={() => finalizeAndLogout('Coding assessment completed and submitted successfully.')}
+            onClick={requestFinishAssessment}
             className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm flex items-center justify-center space-x-1.5 transition"
           >
             <Send className="w-3.5 h-3.5" />

@@ -1,0 +1,94 @@
+{
+  "properties": [
+    {
+      "name": "examhub",
+      "type": "java.util.Map<java.lang.String,java.lang.Object>",
+      "description": "AI SAMRAT application-specific configuration."
+    },
+    {
+      "name": "examhub.jwt.secret",
+      "type": "java.lang.String",
+      "description": "Secret used to sign JWT authentication tokens."
+    },
+    {
+      "name": "examhub.jwt.expiration-ms",
+      "type": "java.lang.Long",
+      "description": "JWT expiration duration in milliseconds."
+    },
+    {
+      "name": "examhub.exam.default-duration-minutes",
+      "type": "java.lang.Integer",
+      "description": "Default exam duration in minutes."
+    },
+    {
+      "name": "examhub.exam.total-questions",
+      "type": "java.lang.Integer",
+      "description": "Default number of questions in an exam."
+    },
+    {
+      "name": "examhub.exam.marks-per-question",
+      "type": "java.lang.Double",
+      "description": "Default marks awarded per question."
+    },
+    {
+      "name": "examhub.exam.total-marks",
+      "type": "java.lang.Double",
+      "description": "Default total exam marks."
+    },
+    {
+      "name": "examhub.exam.reconnection-grace-seconds",
+      "type": "java.lang.Integer",
+      "description": "Exam reconnection grace period in seconds."
+    },
+    {
+      "name": "examhub.exam.heartbeat-timeout-seconds",
+      "type": "java.lang.Integer",
+      "description": "Candidate heartbeat timeout in seconds."
+    },
+    {
+      "name": "examhub.exam.tab-switch-limit",
+      "type": "java.lang.Integer",
+      "description": "Maximum allowed tab switches."
+    },
+    {
+      "name": "examhub.exam.fullscreen-exit-limit",
+      "type": "java.lang.Integer",
+      "description": "Maximum allowed fullscreen exits."
+    },
+    {
+      "name": "examhub.proctoring.default-mode",
+      "type": "java.lang.String",
+      "description": "Default proctoring mode."
+    },
+    {
+      "name": "examhub.proctoring.require-webcam",
+      "type": "java.lang.Boolean",
+      "description": "Whether webcam access is required."
+    },
+    {
+      "name": "examhub.proctoring.require-screen-share",
+      "type": "java.lang.Boolean",
+      "description": "Whether screen sharing is required."
+    },
+    {
+      "name": "examhub.certificates.issuer-name",
+      "type": "java.lang.String",
+      "description": "Certificate issuer name."
+    },
+    {
+      "name": "examhub.certificates.verification-base-url",
+      "type": "java.lang.String",
+      "description": "Base URL used for certificate verification."
+    },
+    {
+      "name": "examhub.certificates.director-name",
+      "type": "java.lang.String",
+      "description": "Certificate director name."
+    },
+    {
+      "name": "examhub.certificates.director-title",
+      "type": "java.lang.String",
+      "description": "Certificate director title."
+    }
+  ]
+}

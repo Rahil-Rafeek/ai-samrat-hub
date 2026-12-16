@@ -61,6 +61,9 @@ public class Question {
     @Column(name = "question_type", length = 30)
     private String questionType = "MCQ";
 
+    @Column(name = "source", length = 30)
+    private String source = "MANUAL";
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -116,6 +119,9 @@ public class Question {
 
     public String getQuestionType() { return questionType; }
     public void setQuestionType(String questionType) { this.questionType = questionType; }
+
+    public String getSource() { return source; }
+    public void setSource(String source) { this.source = source; }
 
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }

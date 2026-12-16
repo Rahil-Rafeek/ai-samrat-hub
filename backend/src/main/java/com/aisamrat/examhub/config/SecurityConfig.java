@@ -56,7 +56,6 @@ public class SecurityConfig {
                     "/*.png",
                     "/*.svg",
                     "/api/auth/**",
-                    "/api/coding/**",
                     "/api/certificates/verify/**",
                     "/api/certificates/download/**",
                     "/api/public/**",
@@ -64,6 +63,19 @@ public class SecurityConfig {
                     "/h2-console/**",
                     "/error"
                 ).permitAll()
+                .requestMatchers("/api/admin/users", "/api/admin/users/**").hasRole("SUPER_ADMIN")
+                .requestMatchers("/api/admin/backups", "/api/admin/backups/**", "/api/admin/intelligence/**", "/api/admin/system-health").hasRole("SUPER_ADMIN")
+                .requestMatchers("/api/admin/dashboard/**").hasAnyAuthority("ROLE_SUPER_ADMIN", "PERM_DASHBOARD_VIEW")
+                .requestMatchers("/api/admin/reports/**").hasAnyAuthority("ROLE_SUPER_ADMIN", "PERM_REPORTS_EXPORT")
+                .requestMatchers("/api/admin/employees", "/api/admin/employees/**", "/api/admin/roster/**", "/api/admin/intake/**").hasAnyAuthority("ROLE_SUPER_ADMIN", "PERM_CANDIDATES_MANAGE")
+                .requestMatchers("/api/admin/examinations", "/api/admin/examinations/**", "/api/admin/coding-exam/**").hasAnyAuthority("ROLE_SUPER_ADMIN", "PERM_EXAMS_MANAGE")
+                .requestMatchers("/api/admin/proctoring/**").hasAnyAuthority("ROLE_SUPER_ADMIN", "PERM_PROCTORING_VIEW")
+                .requestMatchers("/api/admin/questions", "/api/admin/questions/**", "/api/admin/subjects").hasAnyAuthority("ROLE_SUPER_ADMIN", "PERM_QUESTION_BANK_MANAGE")
+                .requestMatchers("/api/admin/coding-problems", "/api/admin/coding-problems/**").hasAnyAuthority("ROLE_SUPER_ADMIN", "PERM_CODING_ASSESSMENT")
+                .requestMatchers("/api/admin/audit-logs").hasAnyAuthority("ROLE_SUPER_ADMIN", "PERM_AUDIT_LOGS_VIEW")
+                .requestMatchers("/api/admin/certificates/**", "/api/certificates/all", "/api/certificates/*/revoke").hasAnyAuthority("ROLE_SUPER_ADMIN", "PERM_CERTIFICATES_MANAGE")
+                .requestMatchers("/api/evaluator/submissions/**").hasAnyAuthority("ROLE_SUPER_ADMIN", "PERM_SUBMISSIONS_REVIEW")
+                .requestMatchers("/api/coding/**").hasAnyAuthority("ROLE_SUPER_ADMIN", "PERM_CODING_ASSESSMENT", "PERM_CANDIDATE_PORTAL")
                 .requestMatchers("/api/admin/**").hasRole("SUPER_ADMIN")
                 .requestMatchers("/api/evaluator/**").hasAnyRole("EVALUATOR", "SUPER_ADMIN")
                 .requestMatchers("/api/employee/**").hasRole("EMPLOYEE")

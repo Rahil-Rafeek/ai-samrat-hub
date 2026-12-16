@@ -5,6 +5,7 @@ import com.aisamrat.examhub.dto.AuthResponse;
 import com.aisamrat.examhub.entity.Employee;
 import com.aisamrat.examhub.entity.User;
 import com.aisamrat.examhub.enums.Role;
+import com.aisamrat.examhub.enums.FeaturePermission;
 import com.aisamrat.examhub.repository.EmployeeRepository;
 import com.aisamrat.examhub.repository.UserRepository;
 import com.aisamrat.examhub.service.AuthService;
@@ -78,7 +79,8 @@ public class AuthController {
                 emp != null ? emp.getId() : null,
                 emp != null ? emp.getEmployeeCode() : null,
                 emp != null ? emp.getDepartment() : "Administration",
-                emp != null ? emp.getDesignation() : user.getRole().name()
+                emp != null ? emp.getDesignation() : user.getRole().name(),
+                FeaturePermission.effectiveFor(user)
         ));
     }
 }

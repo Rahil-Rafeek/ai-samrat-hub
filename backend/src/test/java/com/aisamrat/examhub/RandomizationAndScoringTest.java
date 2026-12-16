@@ -27,9 +27,6 @@ class RandomizationAndScoringTest {
     private EmployeeRepository employeeRepository;
 
     @Autowired
-    private ExaminationRepository examinationRepository;
-
-    @Autowired
     private ExaminationAttemptRepository attemptRepository;
 
     @Autowired
@@ -94,20 +91,20 @@ class RandomizationAndScoringTest {
 
         // Violations 1 to 2: Warnings
         for (int i = 1; i <= 2; i++) {
-            Map<String, Object> vi = examEngine.recordViolation(uuid, new ProctoringEventDto(uuid, IntegrityEventType.TAB_SWITCH, i, "Tab switch " + i, null));
+            Map<String, Object> vi = examEngine.recordViolation(uuid, new ProctoringEventDto(uuid, IntegrityEventType.TAB_SWITCH, i, "Tab switch " + i, null), emp.getId());
             assertEquals(i, vi.get("violationNumber"));
             assertFalse((Boolean) vi.get("isTerminated"));
             assertTrue(vi.get("warningMessage").toString().contains("WARNING " + i + "/3"));
         }
 
         // Violation 3: Final Warning
-        Map<String, Object> v3 = examEngine.recordViolation(uuid, new ProctoringEventDto(uuid, IntegrityEventType.TAB_SWITCH, 3, "Tab switch 3", null));
+        Map<String, Object> v3 = examEngine.recordViolation(uuid, new ProctoringEventDto(uuid, IntegrityEventType.TAB_SWITCH, 3, "Tab switch 3", null), emp.getId());
         assertEquals(3, v3.get("violationNumber"));
         assertFalse((Boolean) v3.get("isTerminated"));
         assertTrue(v3.get("warningMessage").toString().contains("FINAL WARNING 3/3"));
 
         // Violation 4: AUTOMATIC TERMINATION
-        Map<String, Object> v4 = examEngine.recordViolation(uuid, new ProctoringEventDto(uuid, IntegrityEventType.TAB_SWITCH, 4, "Tab switch 4", null));
+        Map<String, Object> v4 = examEngine.recordViolation(uuid, new ProctoringEventDto(uuid, IntegrityEventType.TAB_SWITCH, 4, "Tab switch 4", null), emp.getId());
         assertEquals(4, v4.get("violationNumber"));
         assertTrue((Boolean) v4.get("isTerminated"));
         assertEquals("TERMINATED_VIOLATION", v4.get("currentStatus"));

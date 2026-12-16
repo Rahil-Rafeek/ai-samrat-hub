@@ -119,8 +119,18 @@ public class ExaminationController {
     @PostMapping("/{attemptUuid}/violation")
     public ResponseEntity<Map<String, Object>> recordViolation(
             @PathVariable String attemptUuid,
-            @RequestBody ProctoringEventDto dto) {
-        return ResponseEntity.ok(examEngine.recordViolation(attemptUuid, dto));
+            @RequestBody ProctoringEventDto dto,
+            Authentication authentication) {
+        Employee employee = getEmployeeFromAuth(authentication);
+        return ResponseEntity.ok(examEngine.recordViolation(attemptUuid, dto, employee.getId()));
+    }
+
+    @GetMapping("/{attemptUuid}/proctor-actions")
+    public ResponseEntity<List<Map<String, Object>>> getProctorActions(
+            @PathVariable String attemptUuid, @RequestParam(defaultValue = "0") Long afterId,
+            Authentication authentication) {
+        Employee employee = getEmployeeFromAuth(authentication);
+        return ResponseEntity.ok(examEngine.getAdminProctorActions(attemptUuid, afterId, employee.getId()));
     }
 
     @PostMapping("/{attemptUuid}/submit")

@@ -194,8 +194,8 @@ export const ExamInstructionsPage: React.FC<ExamInstructionsPageProps> = ({
               <ShieldAlert className="w-3.5 h-3.5 text-rose-600" />
               <span>Proctoring Rule</span>
             </div>
-            <div className="text-lg font-bold text-rose-700">3-Warning Limit</div>
-            <div className="text-[10px] text-slate-500">4th Violation Terminates Exam</div>
+            <div className="text-lg font-bold text-rose-700">5-Warning Limit</div>
+            <div className="text-[10px] text-slate-500">6th Distinct Violation Terminates Exam</div>
           </div>
         </div>
 
@@ -210,30 +210,30 @@ export const ExamInstructionsPage: React.FC<ExamInstructionsPageProps> = ({
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70 space-y-1.5">
               <div className="font-bold text-slate-800 flex items-center space-x-1.5">
                 <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px]">1</span>
-                <span>Mandatory Fullscreen & Single Display</span>
+                <span>Fullscreen & Tab Visibility Events</span>
               </div>
               <p className="text-[11px] text-slate-500">
-                You must remain in fullscreen mode throughout the test. Tab switching, window minimization, or secondary monitors will generate an audible alarm and a progressive integrity warning.
+                Leaving the assessment tab or exiting fullscreen while the exam is active is recorded as an integrity event. Brief window-focus changes alone are not counted.
               </p>
             </div>
 
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70 space-y-1.5">
               <div className="font-bold text-slate-800 flex items-center space-x-1.5">
                 <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px]">2</span>
-                <span>Real-Time Biometric Face Tracking</span>
+                <span>Camera Review</span>
               </div>
               <p className="text-[11px] text-slate-500">
-                Your webcam stream is analyzed by local computer vision. Ensure your face is centered in the green bounding box. Looking away or multiple faces detected triggers malpractice warnings.
+                Your camera stream is available to the proctor for review. The current browser camera preview does not make automated identity or gaze decisions and will not issue warnings based on lighting or movement heuristics.
               </p>
             </div>
 
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/70 space-y-1.5">
               <div className="font-bold text-slate-800 flex items-center space-x-1.5">
                 <span className="w-5 h-5 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-[10px]">3</span>
-                <span>Automatic 3-Warning Termination</span>
+                <span>Five Warnings Before Termination</span>
               </div>
               <p className="text-[11px] text-slate-500">
-                Warnings 1 and 2 notify you immediately. Warning 3 is your final notice. Violation 4 terminates the session instantly and permanently seals your answer sheet for administrative review.
+                The first five distinct, server-recorded tab-visibility or fullscreen events show a warning. A sixth event terminates the session and submits the answers for administrative review.
               </p>
             </div>
 
@@ -349,7 +349,7 @@ export const ExamInstructionsPage: React.FC<ExamInstructionsPageProps> = ({
             <span className="text-xs text-slate-700 leading-relaxed font-medium">
               I, <b className="text-slate-900">{user?.fullName || 'Candidate'}</b> ({user?.employeeCode || 'EMP-2026'}), 
               solemnly declare that I will take this technical assessment independently and with complete academic integrity. 
-              I agree to continuous video and screen monitoring under the AI SAMRAT 3-warning proctoring policy.
+              I agree to camera review and browser visibility/fullscreen event monitoring under the AI SAMRAT 5-warning policy.
             </span>
           </label>
 

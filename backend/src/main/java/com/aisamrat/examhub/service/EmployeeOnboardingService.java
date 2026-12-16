@@ -21,12 +21,17 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayOutputStream;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
@@ -35,6 +40,7 @@ public class EmployeeOnboardingService {
 
     private static final Logger log = LoggerFactory.getLogger(EmployeeOnboardingService.class);
     private static final String PWD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
 
     private final UserRepository userRepository;
     private final EmployeeRepository employeeRepository;
@@ -70,6 +76,186 @@ public class EmployeeOnboardingService {
         this.integrityEventRepository = integrityEventRepository;
         this.passwordEncoder = passwordEncoder;
         this.emailService = emailService;
+    }
+
+    public CandidateImportPreviewDto previewCandidateImport(MultipartFile file) {
+        List<String[]> rawRows = readImportRows(file);
+        if (rawRows.isEmpty()) throw new IllegalArgumentException("The uploaded file does not contain candidate rows.");
+
+        int headerRow = findHeaderRow(rawRows);
+        Map<String, Integer> columns = new HashMap<>();
+        if (headerRow >= 0) {
+            for (int i = 0; i < rawRows.get(headerRow).length; i++) {
+                String normalized = normalizeHeader(rawRows.get(headerRow)[i]);
+                if (!normalized.isBlank()) columns.put(normalized, i);
+            }
+        }
+        int nameColumn = findColumn(columns, "fullname", "name", "studentname", "candidatename", "applicantname", "participantname", "nameofcandidate", "nameofstudent");
+        int emailColumn = findColumn(columns, "email", "emailaddress", "emailid", "mail", "mailid", "studentemail", "candidateemail", "emailofcandidate", "emailofstudent");
+        if (nameColumn < 0) nameColumn = inferNameColumn(rawRows, headerRow);
+        if (emailColumn < 0) emailColumn = inferEmailColumn(rawRows, headerRow);
+        if (nameColumn < 0 || emailColumn < 0 || nameColumn == emailColumn) {
+            throw new IllegalArgumentException("Could not identify candidate name and email columns. Include a name field and an email address; other fields are optional.");
+        }
+        int departmentColumn = findColumn(columns, "department", "branch", "stream", "college");
+        int designationColumn = findColumn(columns, "designation", "cohort", "group", "course", "semester");
+        int phoneColumn = findColumn(columns, "phone", "phonenumber", "mobile");
+
+        List<CandidateImportRowDto> rows = new ArrayList<>();
+        Set<String> seenEmails = new HashSet<>();
+        int firstDataRow = headerRow >= 0 ? headerRow + 1 : 0;
+        for (int i = firstDataRow; i < rawRows.size(); i++) {
+            String[] cells = rawRows.get(i);
+            String fullName = cell(cells, nameColumn).trim();
+            String email = cell(cells, emailColumn).trim().toLowerCase(Locale.ROOT);
+            String department = cell(cells, departmentColumn).trim();
+            String designation = cell(cells, designationColumn).trim();
+            String phone = cell(cells, phoneColumn).trim();
+            if (fullName.isBlank() && email.isBlank() && department.isBlank() && designation.isBlank() && phone.isBlank()) continue;
+
+            List<String> errors = new ArrayList<>();
+            if (fullName.isBlank()) errors.add("Full name is required");
+            if (!EMAIL_PATTERN.matcher(email).matches()) errors.add("A valid email is required");
+            if (!email.isBlank() && !seenEmails.add(email)) errors.add("Email is duplicated in this file");
+            if (!email.isBlank() && userRepository.findByEmailIgnoreCase(email).isPresent()) errors.add("An account with this email already exists");
+            rows.add(new CandidateImportRowDto(i + 1, fullName, email, department, designation, phone, String.join("; ", errors)));
+            if (rows.size() > 1000) throw new IllegalArgumentException("A single import is limited to 1,000 candidate rows.");
+        }
+
+        int errors = (int) rows.stream().filter(row -> !row.error().isBlank()).count();
+        return new CandidateImportPreviewDto(rows.size(), rows.size() - errors, errors, !rows.isEmpty() && errors == 0, rows);
+    }
+
+    @Transactional
+    public Map<String, Object> importCandidates(MultipartFile file, String adminUsername) {
+        CandidateImportPreviewDto preview = previewCandidateImport(file);
+        if (!preview.canImport()) {
+            throw new IllegalArgumentException("Resolve all import errors before provisioning candidate accounts.");
+        }
+        for (CandidateImportRowDto row : preview.rows()) {
+            registerNewEmployee(new NewEmployeeRegistrationRequest(
+                    row.fullName(), row.email(), row.department(), row.designation(), row.phone(),
+                    null, ExamEligibility.ELIGIBLE, "ALL"), adminUsername);
+        }
+        return Map.of("importedCount", preview.validRows(), "message", "Candidate accounts created and activation invitations sent.");
+    }
+
+    private List<String[]> readImportRows(MultipartFile file) {
+        if (file == null || file.isEmpty()) throw new IllegalArgumentException("Choose a CSV or XLSX file to upload.");
+        if (file.getSize() > 5 * 1024 * 1024) throw new IllegalArgumentException("The import file must be 5 MB or smaller.");
+        String filename = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase(Locale.ROOT);
+        try {
+            if (filename.endsWith(".csv")) {
+                List<String[]> rows = new ArrayList<>();
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) rows.add(parseCsvLine(line));
+                }
+                return rows;
+            }
+            if (filename.endsWith(".xlsx")) {
+                try (Workbook workbook = WorkbookFactory.create(file.getInputStream())) {
+                    Sheet sheet = workbook.getNumberOfSheets() > 0 ? workbook.getSheetAt(0) : null;
+                    if (sheet == null) return List.of();
+                    DataFormatter formatter = new DataFormatter();
+                    List<String[]> rows = new ArrayList<>();
+                    int lastColumn = 0;
+                    Row header = sheet.getRow(sheet.getFirstRowNum());
+                    if (header != null) lastColumn = Math.max(1, header.getLastCellNum());
+                    for (int i = sheet.getFirstRowNum(); i <= sheet.getLastRowNum(); i++) {
+                        Row row = sheet.getRow(i);
+                        String[] cells = new String[Math.max(lastColumn, row == null ? 0 : row.getLastCellNum())];
+                        for (int c = 0; c < cells.length; c++) cells[c] = row == null ? "" : formatter.formatCellValue(row.getCell(c));
+                        rows.add(cells);
+                    }
+                    return rows;
+                }
+            }
+            throw new IllegalArgumentException("Only .csv and .xlsx files are supported.");
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalArgumentException("The file could not be read. Check that it is a valid CSV or XLSX file.", e);
+        }
+    }
+
+    private String[] parseCsvLine(String line) {
+        List<String> cells = new ArrayList<>();
+        StringBuilder value = new StringBuilder();
+        boolean quoted = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '"') {
+                if (quoted && i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    value.append('"');
+                    i++;
+                } else quoted = !quoted;
+            } else if (c == ',' && !quoted) {
+                cells.add(value.toString());
+                value.setLength(0);
+            } else value.append(c);
+        }
+        cells.add(value.toString());
+        return cells.toArray(String[]::new);
+    }
+
+    private int findHeaderRow(List<String[]> rows) {
+        int partialHeaderCandidate = -1;
+        for (int rowIndex = 0; rowIndex < Math.min(rows.size(), 15); rowIndex++) {
+            boolean hasName = false;
+            boolean hasEmail = false;
+            for (String cell : rows.get(rowIndex)) {
+                String header = normalizeHeader(cell);
+                hasEmail |= header.contains("email") || header.equals("mail") || header.contains("mailid");
+                hasName |= header.equals("name") || header.contains("fullname") || header.contains("studentname")
+                        || header.contains("candidatename") || header.contains("applicantname") || header.contains("participantname");
+            }
+            if (hasName && hasEmail) return rowIndex;
+            if (partialHeaderCandidate < 0 && (hasName || hasEmail)) partialHeaderCandidate = rowIndex;
+        }
+        return partialHeaderCandidate;
+    }
+
+    private int inferEmailColumn(List<String[]> rows, int headerRow) {
+        Map<Integer, Integer> matches = new HashMap<>();
+        for (int r = Math.max(0, headerRow + 1); r < rows.size(); r++) {
+            String[] row = rows.get(r);
+            for (int c = 0; c < row.length; c++) {
+                String value = row[c] == null ? "" : row[c].trim();
+                if (EMAIL_PATTERN.matcher(value).matches()) matches.merge(c, 1, Integer::sum);
+            }
+        }
+        return matches.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(-1);
+    }
+
+    private int inferNameColumn(List<String[]> rows, int headerRow) {
+        Map<Integer, Integer> matches = new HashMap<>();
+        for (int r = Math.max(0, headerRow + 1); r < rows.size(); r++) {
+            String[] row = rows.get(r);
+            for (int c = 0; c < row.length; c++) {
+                String value = row[c] == null ? "" : row[c].trim();
+                if (value.length() >= 2 && value.matches(".*[A-Za-z].*") && !EMAIL_PATTERN.matcher(value).matches()
+                        && !value.matches(".*\\d{5,}.*")) matches.merge(c, 1, Integer::sum);
+            }
+        }
+        return matches.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(-1);
+    }
+
+    private String normalizeHeader(String header) {
+        return header == null ? "" : header.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    }
+
+    private int findColumn(Map<String, Integer> columns, String... names) {
+        for (String name : names) if (columns.containsKey(name)) return columns.get(name);
+        for (Map.Entry<String, Integer> column : columns.entrySet()) {
+            String header = column.getKey();
+            for (String name : names) if (name.length() >= 4 && header.contains(name)) return column.getValue();
+        }
+        return -1;
+    }
+
+    private String cell(String[] row, int index) {
+        return index < 0 || index >= row.length || row[index] == null ? "" : row[index];
     }
 
     /**
@@ -133,7 +319,7 @@ public class EmployeeOnboardingService {
             employee.setActivationToken(token);
             employee.setActivationTokenExpiry(expiry);
             employee.setJoiningDate(Instant.now().toString().substring(0, 10));
-            employee.setAssignedExamIds("ALL");
+            employee.setAssignedExamIds("NONE");
             employeeRepository.save(employee);
 
             String activationUrl = buildActivationUrl(token);
@@ -199,7 +385,7 @@ public class EmployeeOnboardingService {
         employee.setActivationTokenExpiry(expiry);
         employee.setJoiningDate(
                 req.joiningDate() != null ? req.joiningDate() : Instant.now().toString().substring(0, 10));
-        employee.setAssignedExamIds(req.assignedExamIds() != null ? req.assignedExamIds() : "ALL");
+        employee.setAssignedExamIds(req.assignedExamIds() != null ? req.assignedExamIds() : "NONE");
         employee = employeeRepository.save(employee);
 
         String activationUrl = buildActivationUrl(token);
@@ -335,8 +521,86 @@ public class EmployeeOnboardingService {
     }
 
     @Transactional
+    public void deleteEmployee(Long employeeId, String adminUsername) {
+        Employee employee = employeeRepository.findById(employeeId)
+                .orElseThrow(() -> new IllegalArgumentException("Employee not found: " + employeeId));
+        User user = employee.getUser();
+        List<ExaminationAttempt> attempts = attemptRepository.findByEmployeeIdOrderByCreatedAtDesc(employeeId);
+        certificateRepository.findByEmployeeIdOrderByIssueDateDesc(employeeId).forEach(certificateRepository::delete);
+        certificateRepository.flush();
+        for (ExaminationAttempt attempt : attempts) {
+            Long attemptId = attempt.getId();
+            submissionRepository.findByAttemptId(attemptId).ifPresent(submissionRepository::delete);
+            integrityEventRepository.deleteByAttemptId(attemptId);
+            attemptRepository.delete(attempt);
+        }
+        attemptRepository.flush();
+        auditLogRepository.save(new AuditLog(adminUsername, "CANDIDATE_DELETED", "DELETED",
+                "Permanently deleted candidate " + employee.getEmployeeCode() + " and assessment history", null));
+        employeeRepository.delete(employee);
+        if (user != null) userRepository.delete(user);
+    }
+
+    @Transactional
     public EmployeeDetailDto assignExaminations(Long employeeId, String examIds, String adminUsername) {
         return assignOrReassignExaminations(employeeId, examIds, false, false, adminUsername);
+    }
+
+    @Transactional
+    public List<EmployeeDetailDto> bulkAssignExaminations(List<Long> employeeIds, String examIds,
+            boolean resetAttempts, boolean unlockLogin, String adminUsername) {
+        if (employeeIds == null || employeeIds.isEmpty() || employeeIds.size() > 1000) {
+            throw new IllegalArgumentException("Select between 1 and 1,000 candidates.");
+        }
+        List<Long> uniqueIds = employeeIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (uniqueIds.size() != employeeIds.size()) {
+            throw new IllegalArgumentException("Candidate selection contains an invalid or duplicate ID.");
+        }
+        List<Employee> matchedEmployees = employeeRepository.findAllById(uniqueIds);
+        if (matchedEmployees.size() != uniqueIds.size()) {
+            throw new IllegalArgumentException("One or more selected candidates no longer exist. Refresh the roster and try again.");
+        }
+        List<EmployeeDetailDto> results = new ArrayList<>(uniqueIds.size());
+        for (Long employeeId : uniqueIds) {
+            results.add(assignOrReassignExaminations(employeeId, examIds, resetAttempts, unlockLogin, adminUsername));
+        }
+        return results;
+    }
+
+    @Transactional
+    public List<EmployeeDetailDto> assignExamToCandidates(List<Long> employeeIds, Long examId,
+            boolean replaceAssignments, String adminUsername) {
+        if (employeeIds == null || employeeIds.isEmpty() || employeeIds.size() > 1000) {
+            throw new IllegalArgumentException("Select between 1 and 1,000 candidates.");
+        }
+        List<Long> uniqueIds = employeeIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (uniqueIds.size() != employeeIds.size()) {
+            throw new IllegalArgumentException("Candidate selection contains an invalid or duplicate ID.");
+        }
+        List<Employee> matchedEmployees = employeeRepository.findAllById(uniqueIds);
+        if (matchedEmployees.size() != uniqueIds.size()) {
+            throw new IllegalArgumentException("One or more selected candidates no longer exist. Refresh the roster and try again.");
+        }
+
+        List<EmployeeDetailDto> results = new ArrayList<>(uniqueIds.size());
+        for (Employee employee : matchedEmployees) {
+            String current = employee.getAssignedExamIds();
+            if (!replaceAssignments && current != null && current.equalsIgnoreCase("ALL")) {
+                results.add(toDto(employee));
+                continue;
+            }
+            Set<Long> assignedIds = new java.util.LinkedHashSet<>();
+            if (!replaceAssignments && current != null && !current.isBlank() && !current.equalsIgnoreCase("NONE")) {
+                for (String value : current.split(",")) {
+                    try { assignedIds.add(Long.parseLong(value.trim())); } catch (NumberFormatException ignored) {}
+                }
+            }
+            assignedIds.add(examId);
+            results.add(assignOrReassignExaminations(employee.getId(),
+                    assignedIds.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(",")),
+                    false, false, adminUsername));
+        }
+        return results;
     }
 
     /**
@@ -655,6 +919,8 @@ public class EmployeeOnboardingService {
                 emp.getAccountStatus() == AccountStatus.ACTIVE,
                 0,
                 0.0,
+                emp.getAssignedExamIds() != null ? emp.getAssignedExamIds() : "ALL",
+                emp.getProfileDataJson(),
                 emp.getCreatedAt().toString());
     }
 }
